@@ -1,0 +1,7 @@
+[advisories]
+# zbus 4.x (RUSTSEC-2026-0724) appears in Cargo.lock only as an optional
+# dependency of keyring's `async-secret-service` backend. We enable
+# `sync-secret-service` (dbus-secret-service over libdbus) instead, so zbus is
+# never compiled: `cargo tree -i zbus --target all -e all` prints nothing.
+# Revisit whenever the keyring version or its features change.
+ignore = ["RUSTSEC-2026-0724"]
