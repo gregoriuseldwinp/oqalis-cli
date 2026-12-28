@@ -1,0 +1,258 @@
+use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use oqalis_protocol::{
+    CRYPTO_VERSION, MAX_PLAINTEXT_LEN, NONCE_LEN, ProtocolError, SnapshotEnvelope,
+    SnapshotEnvelopeWire, snapshot_aad,
+};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::{KEY_LEN, RngUnavailable, VaultKey, kw, random};
+
+/// The structured document schema this client writes (`payload-document-v1.md`).
+pub const PAYLOAD_SCHEMA_VERSION: u32 = 1;
+
+/// Where a snapshot belongs. Always built from what the client *asked for*,
+/// never from IDs echoed by the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnapshotContext {
+    pub workspace_id: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Uuid,
+    pub snapshot_id: Uuid,
+    /// Head the client last pulled, `None` for the first snapshot.
+    pub parent_id: Option<Uuid>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SealError {
+    #[error(transparent)]
+    Rng(#[from] RngUnavailable),
+    #[error("the document is larger than {MAX_PLAINTEXT_LEN} bytes")]
+    TooLarge,
+    #[error("invalid snapshot context: {0}")]
+    InvalidContext(&'static str),
+    #[error("encryption failed")]
+    Crypto,
+}
+
+/// Why a snapshot was refused. Every case fails closed: nothing is shown,
+/// exported or edited.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpenError {
+    #[error("malformed or unsupported envelope: {0}")]
+    Validation(ProtocolError),
+    /// The envelope is not the snapshot that was requested.
+    #[error("the server returned a different snapshot than requested")]
+    Context,
+    /// Wrong vault key, or the wrapped DEK was tampered with.
+    #[error("the vault key does not open this snapshot")]
+    Unwrap,
+    /// Ciphertext, nonce, tag or bound context was modified.
+    #[error("the snapshot failed authentication")]
+    Authentication,
+}
+
+impl OpenError {
+    /// Stable code, as used in the protocol vectors.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Validation(_) => "reject_validation",
+            Self::Context => "reject_context",
+            Self::Unwrap => "reject_unwrap",
+            Self::Authentication => "reject_authentication",
+        }
+    }
+}
+
+/// An authenticated plaintext and the outer schema version it was sealed under,
+/// which the document layer must match against the inner `schema_version`.
+pub struct Opened {
+    pub payload_schema_version: u32,
+    pub plaintext: Zeroizing<Vec<u8>>,
+}
+
+impl std::fmt::Debug for Opened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Opened")
+            .field("payload_schema_version", &self.payload_schema_version)
+            .field("plaintext_len", &self.plaintext.len())
+            .finish()
+    }
+}
+
+/// Encrypts a serialized payload document with a fresh DEK and nonce.
+pub fn seal_snapshot(
+    vault_key: &VaultKey,
+    ctx: &SnapshotContext,
+    plaintext: &[u8],
+) -> Result<SnapshotEnvelope, SealError> {
+    let dek = random::<KEY_LEN>()?;
+    let nonce = random::<NONCE_LEN>()?;
+    seal_with(vault_key, ctx, plaintext, &dek, &nonce)
+}
+
+/// Deterministic core of [`seal_snapshot`]. Only the vector tests pass fixed
+/// inputs; production callers always go through fresh random values.
+pub(crate) fn seal_with(
+    vault_key: &VaultKey,
+    ctx: &SnapshotContext,
+    plaintext: &[u8],
+    dek: &[u8; KEY_LEN],
+    nonce: &[u8; NONCE_LEN],
+) -> Result<SnapshotEnvelope, SealError> {
+    if plaintext.len() > MAX_PLAINTEXT_LEN {
+        return Err(SealError::TooLarge);
+    }
+    if ctx.snapshot_id.is_nil() {
+        return Err(SealError::InvalidContext("snapshot_id is nil"));
+    }
+    if ctx.parent_id == Some(ctx.snapshot_id) {
+        return Err(SealError::InvalidContext("parent_id equals snapshot_id"));
+    }
+
+    let aad = snapshot_aad(
+        CRYPTO_VERSION,
+        PAYLOAD_SCHEMA_VERSION,
+        ctx.workspace_id,
+        ctx.project_id,
+        ctx.environment_id,
+        ctx.snapshot_id,
+        ctx.parent_id,
+    );
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, dek).map_err(|_| SealError::Crypto)?);
+    let mut ciphertext = plaintext.to_vec();
+    key.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(*nonce),
+        Aad::from(&aad),
+        &mut ciphertext,
+    )
+    .map_err(|_| SealError::Crypto)?;
+    let wrapped_dek = kw::wrap(vault_key.expose_bytes(), dek).ok_or(SealError::Crypto)?;
+
+    Ok(SnapshotEnvelope {
+        crypto_version: CRYPTO_VERSION,
+        payload_schema_version: PAYLOAD_SCHEMA_VERSION,
+        snapshot_id: ctx.snapshot_id,
+        parent_id: ctx.parent_id,
+        nonce: nonce.to_vec(),
+        wrapped_dek: wrapped_dek.to_vec(),
+        ciphertext_and_tag: ciphertext,
+    })
+}
+
+/// Opens a snapshot in the order the protocol requires, failing closed at each
+/// step: structure, requested context, DEK unwrap, AAD from the requested
+/// context, then GCM authentication.
+pub fn open_snapshot(
+    vault_key: &VaultKey,
+    requested: &SnapshotContext,
+    wire: SnapshotEnvelopeWire,
+) -> Result<Opened, OpenError> {
+    let envelope = SnapshotEnvelope::try_from(wire).map_err(OpenError::Validation)?;
+    if envelope.snapshot_id != requested.snapshot_id || envelope.parent_id != requested.parent_id {
+        return Err(OpenError::Context);
+    }
+    let dek =
+        kw::unwrap(vault_key.expose_bytes(), &envelope.wrapped_dek).ok_or(OpenError::Unwrap)?;
+
+    let aad = snapshot_aad(
+        envelope.crypto_version,
+        envelope.payload_schema_version,
+        requested.workspace_id,
+        requested.project_id,
+        requested.environment_id,
+        envelope.snapshot_id,
+        envelope.parent_id,
+    );
+    let nonce: [u8; NONCE_LEN] = envelope
+        .nonce
+        .as_slice()
+        .try_into()
+        .map_err(|_| OpenError::Validation(ProtocolError::Length("nonce")))?;
+    let key = LessSafeKey::new(
+        UnboundKey::new(&AES_256_GCM, dek.as_ref()).map_err(|_| OpenError::Authentication)?,
+    );
+    let mut buf = Zeroizing::new(envelope.ciphertext_and_tag);
+    let len = key
+        .open_in_place(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(&aad),
+            buf.as_mut_slice(),
+        )
+        .map_err(|_| OpenError::Authentication)?
+        .len();
+    buf.truncate(len);
+    Ok(Opened {
+        payload_schema_version: envelope.payload_schema_version,
+        plaintext: buf,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx(parent: Option<Uuid>) -> SnapshotContext {
+        SnapshotContext {
+            workspace_id: Uuid::new_v4(),
+            project_id: Uuid::new_v4(),
+            environment_id: Uuid::new_v4(),
+            snapshot_id: Uuid::new_v4(),
+            parent_id: parent,
+        }
+    }
+
+    #[test]
+    fn random_seal_open_round_trip() {
+        let vault = VaultKey::generate().unwrap();
+        let c = ctx(Some(Uuid::new_v4()));
+        let envelope = seal_snapshot(&vault, &c, b"{\"x\":1}").unwrap();
+        let wire = SnapshotEnvelopeWire::from(&envelope);
+        let opened = open_snapshot(&vault, &c, wire).unwrap();
+        assert_eq!(opened.plaintext.as_slice(), b"{\"x\":1}");
+        assert_eq!(opened.payload_schema_version, PAYLOAD_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn every_seal_uses_a_fresh_dek_and_nonce() {
+        let vault = VaultKey::generate().unwrap();
+        let c = ctx(None);
+        let a = seal_snapshot(&vault, &c, b"same").unwrap();
+        let b = seal_snapshot(&vault, &c, b"same").unwrap();
+        assert_eq!(a.nonce.len(), NONCE_LEN);
+        assert_ne!(a.nonce, b.nonce);
+        assert_ne!(a.wrapped_dek, b.wrapped_dek);
+        assert_ne!(a.ciphertext_and_tag, b.ciphertext_and_tag);
+    }
+
+    #[test]
+    fn refuses_oversized_and_self_parented() {
+        let vault = VaultKey::generate().unwrap();
+        let big = vec![b'a'; MAX_PLAINTEXT_LEN + 1];
+        assert!(matches!(
+            seal_snapshot(&vault, &ctx(None), &big),
+            Err(SealError::TooLarge)
+        ));
+        let mut c = ctx(None);
+        c.parent_id = Some(c.snapshot_id);
+        assert!(matches!(
+            seal_snapshot(&vault, &c, b"x"),
+            Err(SealError::InvalidContext(_))
+        ));
+    }
+
+    #[test]
+    fn moving_a_snapshot_to_another_environment_fails() {
+        let vault = VaultKey::generate().unwrap();
+        let c = ctx(None);
+        let wire = SnapshotEnvelopeWire::from(&seal_snapshot(&vault, &c, b"x").unwrap());
+        let moved = SnapshotContext {
+            environment_id: Uuid::new_v4(),
+            ..c
+        };
+        assert_eq!(
+            open_snapshot(&vault, &moved, wire).unwrap_err(),
+            OpenError::Authentication
+        );
+    }
+}
