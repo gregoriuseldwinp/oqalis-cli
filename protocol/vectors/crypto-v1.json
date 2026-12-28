@@ -1,0 +1,439 @@
+{
+  "description": "OQALIS crypto v1 vectors. FIXED TEST KEYS AND NONCES: never use deterministic values in production.",
+  "crypto_version": 1,
+  "payload_schema_version": 1,
+  "standard_kats": [
+    {
+      "name": "rfc3394_4_6_aes256_kw_256bit_key",
+      "primitive": "AES-KW",
+      "kek_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "key_data_hex": "00112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f",
+      "wrapped_hex": "28c9f404c4b810f4cbccb35cfb87f8263f5786e2d80ed326cbc7f0e71a99f43bfb988b9b7a02dd21"
+    },
+    {
+      "name": "gcm_spec_test_case_13",
+      "primitive": "AES-256-GCM",
+      "key_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "nonce_hex": "000000000000000000000000",
+      "aad_hex": "",
+      "plaintext_hex": "",
+      "ciphertext_and_tag_hex": "530f8afbc74536b9a963b4f1c4cb738b"
+    },
+    {
+      "name": "gcm_spec_test_case_14",
+      "primitive": "AES-256-GCM",
+      "key_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "nonce_hex": "000000000000000000000000",
+      "aad_hex": "",
+      "plaintext_hex": "00000000000000000000000000000000",
+      "ciphertext_and_tag_hex": "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919"
+    }
+  ],
+  "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "recovery": {
+    "recovery_key_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "recovery_key_text": "OQR1-QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl_KKk_n",
+    "vault_envelope": {
+      "crypto_version": 1,
+      "algorithm": "A256KW",
+      "version": 1,
+      "wrapped_vault_key": "m6dOwKM5SkO6qVVIotB71KxPbq1ixN0WaDfcxYaARoZT2ym4madmjQ"
+    },
+    "typo_recovery_key_text": "OQR1-QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl_KKA_n",
+    "typo_expected_error": "recovery_key_checksum",
+    "wrong_recovery_key_hex": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+    "wrong_recovery_expected": "reject_unwrap"
+  },
+  "snapshots": [
+    {
+      "context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000004",
+        "parent_id": null
+      },
+      "dek_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "plaintext_document": {
+        "schema_version": 1,
+        "document": {
+          "format": "dotenv",
+          "source_b64url": "QVBQX1BPUlQ9ODA4MApBUElfVE9LRU49dG9rX3Rlc3RfMTIzCg",
+          "entries": [
+            {
+              "id": "018f0000-0000-7000-8000-000000000001",
+              "name": "APP_PORT",
+              "type": "variable",
+              "value": "8080",
+              "source_span": [
+                0,
+                13
+              ]
+            },
+            {
+              "id": "018f0000-0000-7000-8000-000000000002",
+              "name": "API_TOKEN",
+              "type": "secret",
+              "value": "tok_test_123",
+              "source_span": [
+                14,
+                36
+              ]
+            }
+          ]
+        }
+      },
+      "plaintext_b64url": "eyJkb2N1bWVudCI6eyJlbnRyaWVzIjpbeyJpZCI6IjAxOGYwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMSIsIm5hbWUiOiJBUFBfUE9SVCIsInNvdXJjZV9zcGFuIjpbMCwxM10sInR5cGUiOiJ2YXJpYWJsZSIsInZhbHVlIjoiODA4MCJ9LHsiaWQiOiIwMThmMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDIiLCJuYW1lIjoiQVBJX1RPS0VOIiwic291cmNlX3NwYW4iOlsxNCwzNl0sInR5cGUiOiJzZWNyZXQiLCJ2YWx1ZSI6InRva190ZXN0XzEyMyJ9XSwiZm9ybWF0IjoiZG90ZW52Iiwic291cmNlX2I2NHVybCI6IlFWQlFYMUJQVWxROU9EQTRNQXBCVUVsZlZFOUxSVTQ5ZEc5clgzUmxjM1JmTVRJekNnIn0sInNjaGVtYV92ZXJzaW9uIjoxfQ",
+      "aad_utf8": "{\"crypto_version\":1,\"environment_id\":\"00000000-0000-4000-8000-000000000003\",\"parent_id\":null,\"payload_schema_version\":1,\"project_id\":\"00000000-0000-4000-8000-000000000002\",\"snapshot_id\":\"00000000-0000-4000-8000-000000000004\",\"workspace_id\":\"00000000-0000-4000-8000-000000000001\"}",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000004",
+        "parent_id": null,
+        "nonce": "wMHCw8TFxsfIycrL",
+        "wrapped_dek": "C39XATKWENRbLHDRNt4RmCeYYf3TMsv2GfZQ77k1h591eL1YPFOU2g",
+        "ciphertext_and_tag": "Hx7k7d_YjqZsWxV1OYNVXl2zYySRIsgOUszF2Q3tT7M_yKXVIAFd7ONCj08NR5XyabrYfBsVD2HJICmPASAIyX7YeFyt4b17uazTjFd4WYhXIIbWRHmapYtrzCEQIo6qG7WUtju7htBthuRuN2yHkTX45HPCTVbydAd1oG8KdYXTeC_5PSyqIgeBrWXLAtPbKiKr0NX_AtFSQkfyVOnHPcZxFdMHjP5I08ngCiPSXNZnXU4Frn-e6QCwa0uHQ4-BQbsxckGna_vpqPd7P6w7t1NYbuKJKIKeC9BMM925dnRFGsnB6Mgsc5VuN7jRe6DzZpuy6nJqt0fp6GDMmK8PlwIjYaA15xQz7PSu1pQs7FNT8JZlTyCtgdiiV87GEEvDR_C1YJA4VNYMpnp63S8u3XMeXpWlCYELQUX2odl80iP4w98T4yaarm1YBZE7IKYOaOPtji9xTvp49NQn3NCaseYiaAGKIGFvw7HMWg3TPBqcy68AJ457IHerU_E8wJv5pZxO3IanzQs"
+      }
+    },
+    {
+      "context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "dek_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "plaintext_document": {
+        "schema_version": 1,
+        "document": {
+          "format": "dotenv",
+          "source_b64url": "QVBQX1BPUlQ9ODA4MApBUElfVE9LRU49dG9rX3Rlc3RfMTIzCg",
+          "entries": [
+            {
+              "id": "018f0000-0000-7000-8000-000000000001",
+              "name": "APP_PORT",
+              "type": "secret",
+              "value": "8080",
+              "source_span": [
+                0,
+                13
+              ]
+            },
+            {
+              "id": "018f0000-0000-7000-8000-000000000002",
+              "name": "API_TOKEN",
+              "type": "secret",
+              "value": "tok_test_123",
+              "source_span": [
+                14,
+                36
+              ]
+            }
+          ]
+        }
+      },
+      "plaintext_b64url": "eyJkb2N1bWVudCI6eyJlbnRyaWVzIjpbeyJpZCI6IjAxOGYwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMSIsIm5hbWUiOiJBUFBfUE9SVCIsInNvdXJjZV9zcGFuIjpbMCwxM10sInR5cGUiOiJzZWNyZXQiLCJ2YWx1ZSI6IjgwODAifSx7ImlkIjoiMDE4ZjAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwibmFtZSI6IkFQSV9UT0tFTiIsInNvdXJjZV9zcGFuIjpbMTQsMzZdLCJ0eXBlIjoic2VjcmV0IiwidmFsdWUiOiJ0b2tfdGVzdF8xMjMifV0sImZvcm1hdCI6ImRvdGVudiIsInNvdXJjZV9iNjR1cmwiOiJRVkJRWDFCUFVsUTlPREE0TUFwQlVFbGZWRTlMUlU0OWRHOXJYM1JsYzNSZk1USXpDZyJ9LCJzY2hlbWFfdmVyc2lvbiI6MX0",
+      "aad_utf8": "{\"crypto_version\":1,\"environment_id\":\"00000000-0000-4000-8000-000000000003\",\"parent_id\":\"00000000-0000-4000-8000-000000000004\",\"payload_schema_version\":1,\"project_id\":\"00000000-0000-4000-8000-000000000002\",\"snapshot_id\":\"00000000-0000-4000-8000-000000000005\",\"workspace_id\":\"00000000-0000-4000-8000-000000000001\"}",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      }
+    }
+  ],
+  "negative": [
+    {
+      "name": "flip_ciphertext_bit",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_7JylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_authentication"
+    },
+    {
+      "name": "flip_tag_bit",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjG"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_authentication"
+    },
+    {
+      "name": "flip_nonce_bit",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0dHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_authentication"
+    },
+    {
+      "name": "flip_wrapped_dek_bit",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUH-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_unwrap"
+    },
+    {
+      "name": "wrong_vault_key",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expected": "reject_unwrap"
+    },
+    {
+      "name": "other_environment",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-0000000000ff",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_authentication"
+    },
+    {
+      "name": "other_workspace",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-0000000000ee",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_authentication"
+    },
+    {
+      "name": "server_relabels_parent",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-0000000000dd",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-0000000000dd"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_authentication"
+    },
+    {
+      "name": "unexpected_snapshot_id",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-0000000000cc",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_context"
+    },
+    {
+      "name": "unknown_payload_schema_version",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 2,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_validation"
+    },
+    {
+      "name": "unknown_crypto_version",
+      "envelope": {
+        "crypto_version": 2,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_validation"
+    },
+    {
+      "name": "padded_nonce",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "0NHS09TV1tfY2drb=",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_validation"
+    },
+    {
+      "name": "short_nonce",
+      "envelope": {
+        "crypto_version": 1,
+        "payload_schema_version": 1,
+        "algorithm": "A256GCM+A256KW",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004",
+        "nonce": "AAAAAAAAAAA",
+        "wrapped_dek": "0p-jSLUG-3yN8K2XvSK5Sj7Fqcx0eH-ybrWP_J2ROHkByCtDcDhokQ",
+        "ciphertext_and_tag": "_rJylQNIS0biZS0cB7DQDiHCTAkJk-j2MX-h2XXqv9aLDD_6Ig9OgZtJy6FiJOxO93blBLaE5ufgaRQyKxRX4gAB64q9nMeuBPpOTETOMzTqPAMtBhQpXsmXadx8alxY802kOF2d5l6-MSEg4bcRGXTtVuOR-MDqYOKeh3GPxz7pMDhpaMpcd2EatR1fJJh1wZyNfsIhOhdEGS0h8QWQwSGB1zulD6oflnCLSNDlPGW9L_3eLWXiWATOPSIsBqw7if63j-_ZnNcjtM2MvLfp3TQO1G47RO7vT-OrXsnypIzulcvLDnlg84wJZ9V7h7xnwp5ssBltC_1bfVFpvz2JdZVm6UuG5UOk0L9OV1CByf-yaDehUf454tDGXkIHJ3ZJOYd5neVQD4vCBFvao7vt69k6mhOJKIW0IJEshewvpX2ILvo4urJ2GpC_c-EEF6vPXb0L5ChTF6zlNrpLWXgCkPzN3UPO6O-OUAHMVwPAV6QZYioZsh6dAJlW-meU4QMzQnrAuFjH"
+      },
+      "expected_context": {
+        "workspace_id": "00000000-0000-4000-8000-000000000001",
+        "project_id": "00000000-0000-4000-8000-000000000002",
+        "environment_id": "00000000-0000-4000-8000-000000000003",
+        "snapshot_id": "00000000-0000-4000-8000-000000000005",
+        "parent_id": "00000000-0000-4000-8000-000000000004"
+      },
+      "vault_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "expected": "reject_validation"
+    }
+  ]
+}

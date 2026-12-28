@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oqalis.com/schemas/payload/v1.json",
+  "title": "OQALIS encrypted payload document v1",
+  "description": "Plaintext inside a snapshot envelope. Proposed; pending review. Semantic rules (unique ids, span consistency with the dotenv dialect, schema_version == payload_schema_version) are defined in payload-document-v1.md and cannot be expressed here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "document"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "source_b64url", "entries"],
+      "properties": {
+        "format": { "const": "dotenv" },
+        "source_b64url": { "type": "string", "pattern": "^[A-Za-z0-9_-]*$" },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } }
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "type", "value", "source_span"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "maxLength": 256 },
+        "type": { "enum": ["secret", "variable"] },
+        "value": { "type": "string" },
+        "source_span": {
+          "type": "array",
+          "prefixItems": [
+            { "type": "integer", "minimum": 0 },
+            { "type": "integer", "minimum": 0 }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    }
+  }
+}

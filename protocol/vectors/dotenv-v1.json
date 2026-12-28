@@ -1,0 +1,819 @@
+{
+  "description": "OQALIS dotenv dialect v1 fixtures. Sources are base64url (no padding) to preserve exact bytes.",
+  "dialect": "oqalis-dotenv-1",
+  "parse_ok": [
+    {
+      "name": "basic",
+      "source_b64url": "QVBQX1BPUlQ9ODA4MAo",
+      "entries": [
+        {
+          "name": "APP_PORT",
+          "value": "8080",
+          "source_span": [
+            0,
+            13
+          ]
+        }
+      ]
+    },
+    {
+      "name": "crlf_comments_blank_lines",
+      "source_b64url": "IyBkYXRhYmFzZQ0KREFUQUJBU0VfVVJMPXBvc3RncmVzOi8vdTpwQGRiLmludGVybmFsL2FwcA0KDQpMT0dfTEVWRUw9aW5mbw0K",
+      "entries": [
+        {
+          "name": "DATABASE_URL",
+          "value": "postgres://u:p@db.internal/app",
+          "source_span": [
+            12,
+            55
+          ]
+        },
+        {
+          "name": "LOG_LEVEL",
+          "value": "info",
+          "source_span": [
+            59,
+            73
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mixed_line_endings",
+      "source_b64url": "QT0xDQpCPTIKQz0zDQo",
+      "entries": [
+        {
+          "name": "A",
+          "value": "1",
+          "source_span": [
+            0,
+            3
+          ]
+        },
+        {
+          "name": "B",
+          "value": "2",
+          "source_span": [
+            5,
+            8
+          ]
+        },
+        {
+          "name": "C",
+          "value": "3",
+          "source_span": [
+            9,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "name": "no_trailing_newline",
+      "source_b64url": "QT0xCkI9Mg",
+      "entries": [
+        {
+          "name": "A",
+          "value": "1",
+          "source_span": [
+            0,
+            3
+          ]
+        },
+        {
+          "name": "B",
+          "value": "2",
+          "source_span": [
+            4,
+            7
+          ]
+        }
+      ]
+    },
+    {
+      "name": "export_spaces_indent_inline_comment",
+      "source_b64url": "ZXhwb3J0IEFQSV9LRVkgPSBhYmMxMjMgICMgcHJvZCBrZXkKICAJSU5ERU5URUQ9eWVzCg",
+      "entries": [
+        {
+          "name": "API_KEY",
+          "value": "abc123",
+          "source_span": [
+            0,
+            23
+          ]
+        },
+        {
+          "name": "INDENTED",
+          "value": "yes",
+          "source_span": [
+            39,
+            51
+          ]
+        }
+      ]
+    },
+    {
+      "name": "single_quotes_literal",
+      "source_b64url": "Uz0nbGl0ICRIT01FIFxuICMgbm90IGNvbW1lbnQnCg",
+      "entries": [
+        {
+          "name": "S",
+          "value": "lit $HOME \\n # not comment",
+          "source_span": [
+            0,
+            30
+          ]
+        }
+      ]
+    },
+    {
+      "name": "double_quote_escapes",
+      "source_b64url": "RD0idGFiXHRubFxucVwiYnNcXCIK",
+      "entries": [
+        {
+          "name": "D",
+          "value": "tab\tnl\nq\"bs\\",
+          "source_span": [
+            0,
+            20
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty_values",
+      "source_b64url": "RT0KRj0gICAKRz0gIyBvbmx5IGEgY29tbWVudApIPSIiCg",
+      "entries": [
+        {
+          "name": "E",
+          "value": "",
+          "source_span": [
+            0,
+            2
+          ]
+        },
+        {
+          "name": "F",
+          "value": "",
+          "source_span": [
+            3,
+            5
+          ]
+        },
+        {
+          "name": "G",
+          "value": "",
+          "source_span": [
+            9,
+            11
+          ]
+        },
+        {
+          "name": "H",
+          "value": "",
+          "source_span": [
+            29,
+            33
+          ]
+        }
+      ]
+    },
+    {
+      "name": "multiline_double_lf",
+      "source_b64url": "Q0VSVD0iLS0tLS1CRUdJTi0tLS0tCkFBQUEKLS0tLS1FTkQtLS0tLSIKTkVYVD0xCg",
+      "entries": [
+        {
+          "name": "CERT",
+          "value": "-----BEGIN-----\nAAAA\n-----END-----",
+          "source_span": [
+            0,
+            41
+          ]
+        },
+        {
+          "name": "NEXT",
+          "value": "1",
+          "source_span": [
+            42,
+            48
+          ]
+        }
+      ]
+    },
+    {
+      "name": "multiline_single_crlf",
+      "source_b64url": "S0VZPSdsaW5lMQ0KbGluZTInDQpORVhUPTINCg",
+      "entries": [
+        {
+          "name": "KEY",
+          "value": "line1\r\nline2",
+          "source_span": [
+            0,
+            18
+          ]
+        },
+        {
+          "name": "NEXT",
+          "value": "2",
+          "source_span": [
+            20,
+            26
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hash_rules",
+      "source_b64url": "Q09MT1I9I2ZmZgpYPWEjYgpZPWEgI2NvbW1lbnQKWj0icSIgIyBhZnRlciBxdW90ZQo",
+      "entries": [
+        {
+          "name": "COLOR",
+          "value": "#fff",
+          "source_span": [
+            0,
+            10
+          ]
+        },
+        {
+          "name": "X",
+          "value": "a#b",
+          "source_span": [
+            11,
+            16
+          ]
+        },
+        {
+          "name": "Y",
+          "value": "a",
+          "source_span": [
+            17,
+            20
+          ]
+        },
+        {
+          "name": "Z",
+          "value": "q",
+          "source_span": [
+            30,
+            35
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unicode",
+      "source_b64url": "R1JFRVRJTkc9ImjDqWxsbyDkuJbnlYwg8J-MjSIKTkFNRT1ab8OrCg",
+      "entries": [
+        {
+          "name": "GREETING",
+          "value": "héllo 世界 🌍",
+          "source_span": [
+            0,
+            29
+          ]
+        },
+        {
+          "name": "NAME",
+          "value": "Zoë",
+          "source_span": [
+            30,
+            39
+          ]
+        }
+      ]
+    },
+    {
+      "name": "duplicates_preserved",
+      "source_b64url": "S0VZPTEKT1RIRVI9eApLRVk9Mgo",
+      "entries": [
+        {
+          "name": "KEY",
+          "value": "1",
+          "source_span": [
+            0,
+            5
+          ]
+        },
+        {
+          "name": "OTHER",
+          "value": "x",
+          "source_span": [
+            6,
+            13
+          ]
+        },
+        {
+          "name": "KEY",
+          "value": "2",
+          "source_span": [
+            14,
+            19
+          ]
+        }
+      ]
+    },
+    {
+      "name": "interpolation_is_literal",
+      "source_b64url": "VVJMPSR7SE9TVH0vYXBpClE9IiRIT01FIgo",
+      "entries": [
+        {
+          "name": "URL",
+          "value": "${HOST}/api",
+          "source_span": [
+            0,
+            15
+          ]
+        },
+        {
+          "name": "Q",
+          "value": "$HOME",
+          "source_span": [
+            16,
+            25
+          ]
+        }
+      ]
+    },
+    {
+      "name": "utf8_bom",
+      "source_b64url": "77u_QT0xCg",
+      "entries": [
+        {
+          "name": "A",
+          "value": "1",
+          "source_span": [
+            3,
+            6
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unquoted_json_and_backslash",
+      "source_b64url": "SlNPTj17ImEiOjF9CldJTj1DOlxVc2Vyc1xtZQo",
+      "entries": [
+        {
+          "name": "JSON",
+          "value": "{\"a\":1}",
+          "source_span": [
+            0,
+            12
+          ]
+        },
+        {
+          "name": "WIN",
+          "value": "C:\\Users\\me",
+          "source_span": [
+            13,
+            28
+          ]
+        }
+      ]
+    },
+    {
+      "name": "export_as_name",
+      "source_b64url": "ZXhwb3J0PTEK",
+      "entries": [
+        {
+          "name": "export",
+          "value": "1",
+          "source_span": [
+            0,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty_file",
+      "source_b64url": "",
+      "entries": []
+    },
+    {
+      "name": "only_comments",
+      "source_b64url": "IyBhCiAgIyBiCgo",
+      "entries": []
+    }
+  ],
+  "parse_error": [
+    {
+      "name": "invalid_utf8",
+      "source_b64url": "QT3_Cg",
+      "error": {
+        "code": "invalid_utf8",
+        "line": 1
+      }
+    },
+    {
+      "name": "nul_byte",
+      "source_b64url": "QT0xCkI9AAo",
+      "error": {
+        "code": "nul_byte",
+        "line": 2
+      }
+    },
+    {
+      "name": "bare_cr",
+      "source_b64url": "QT0xDUI9Mgo",
+      "error": {
+        "code": "bare_cr",
+        "line": 1
+      }
+    },
+    {
+      "name": "unterminated_double",
+      "source_b64url": "QT0xCkI9ImFiYwpDPTEK",
+      "error": {
+        "code": "unterminated_quote",
+        "line": 2
+      }
+    },
+    {
+      "name": "unterminated_single",
+      "source_b64url": "QT0nYWJjCg",
+      "error": {
+        "code": "unterminated_quote",
+        "line": 1
+      }
+    },
+    {
+      "name": "invalid_escape",
+      "source_b64url": "QT0iXHg0MSIK",
+      "error": {
+        "code": "invalid_escape",
+        "line": 1
+      }
+    },
+    {
+      "name": "backtick",
+      "source_b64url": "QT1gd2hvYW1pYAo",
+      "error": {
+        "code": "unsupported_quote",
+        "line": 1
+      }
+    },
+    {
+      "name": "dotted_name",
+      "source_b64url": "Rk9PLkJBUj0xCg",
+      "error": {
+        "code": "invalid_name",
+        "line": 1
+      }
+    },
+    {
+      "name": "dashed_name",
+      "source_b64url": "Rk9PLUJBUj0xCg",
+      "error": {
+        "code": "invalid_name",
+        "line": 1
+      }
+    },
+    {
+      "name": "digit_first_name",
+      "source_b64url": "MUE9MQo",
+      "error": {
+        "code": "invalid_name",
+        "line": 1
+      }
+    },
+    {
+      "name": "leading_equals",
+      "source_b64url": "PXgK",
+      "error": {
+        "code": "invalid_name",
+        "line": 1
+      }
+    },
+    {
+      "name": "missing_equals",
+      "source_b64url": "SlVTVEFOQU1FCg",
+      "error": {
+        "code": "invalid_assignment",
+        "line": 1
+      }
+    },
+    {
+      "name": "export_without_assignment",
+      "source_b64url": "ZXhwb3J0IEZPTwo",
+      "error": {
+        "code": "invalid_assignment",
+        "line": 1
+      }
+    },
+    {
+      "name": "export_alone",
+      "source_b64url": "ZXhwb3J0IAo",
+      "error": {
+        "code": "invalid_assignment",
+        "line": 1
+      }
+    },
+    {
+      "name": "trailing_after_quote",
+      "source_b64url": "QT0ieCJ5Cg",
+      "error": {
+        "code": "trailing_characters",
+        "line": 1
+      }
+    },
+    {
+      "name": "name_too_long",
+      "source_b64url": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9MQo",
+      "error": {
+        "code": "name_too_long",
+        "line": 1
+      }
+    }
+  ],
+  "edits": [
+    {
+      "name": "set_value_keeps_comment_and_crlf",
+      "source_b64url": "IyBjDQpBPW9sZCAgIyBub3RlDQpCPTINCg",
+      "operation": {
+        "op": "set_value",
+        "index": 0,
+        "value": "new"
+      },
+      "result_b64url": "IyBjDQpBPW5ldyAgIyBub3RlDQpCPTINCg",
+      "result_entries": [
+        {
+          "name": "A",
+          "value": "new",
+          "source_span": [
+            5,
+            10
+          ]
+        },
+        {
+          "name": "B",
+          "value": "2",
+          "source_span": [
+            20,
+            23
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set_value_unquoted_to_double",
+      "source_b64url": "QT1wbGFpbgo",
+      "operation": {
+        "op": "set_value",
+        "index": 0,
+        "value": "has space"
+      },
+      "result_b64url": "QT0iaGFzIHNwYWNlIgo",
+      "result_entries": [
+        {
+          "name": "A",
+          "value": "has space",
+          "source_span": [
+            0,
+            13
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set_value_single_kept",
+      "source_b64url": "QT0neCcK",
+      "operation": {
+        "op": "set_value",
+        "index": 0,
+        "value": "y z"
+      },
+      "result_b64url": "QT0neSB6Jwo",
+      "result_entries": [
+        {
+          "name": "A",
+          "value": "y z",
+          "source_span": [
+            0,
+            7
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set_value_single_to_double",
+      "source_b64url": "QT0neCcK",
+      "operation": {
+        "op": "set_value",
+        "index": 0,
+        "value": "it's"
+      },
+      "result_b64url": "QT0iaXQncyIK",
+      "result_entries": [
+        {
+          "name": "A",
+          "value": "it's",
+          "source_span": [
+            0,
+            8
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set_value_multiline",
+      "source_b64url": "QT0iYQpiIgpCPTEK",
+      "operation": {
+        "op": "set_value",
+        "index": 0,
+        "value": "one\ntwo"
+      },
+      "result_b64url": "QT0ib25lXG50d28iCkI9MQo",
+      "result_entries": [
+        {
+          "name": "A",
+          "value": "one\ntwo",
+          "source_span": [
+            0,
+            12
+          ]
+        },
+        {
+          "name": "B",
+          "value": "1",
+          "source_span": [
+            13,
+            16
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rename_with_export",
+      "source_b64url": "ZXhwb3J0IE9MRD0xCg",
+      "operation": {
+        "op": "rename",
+        "index": 0,
+        "name": "NEW"
+      },
+      "result_b64url": "ZXhwb3J0IE5FVz0xCg",
+      "result_entries": [
+        {
+          "name": "NEW",
+          "value": "1",
+          "source_span": [
+            0,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "name": "add_to_crlf_without_final_newline",
+      "source_b64url": "QT0xDQpCPTI",
+      "operation": {
+        "op": "add",
+        "name": "C",
+        "value": "3"
+      },
+      "result_b64url": "QT0xDQpCPTINCkM9Mw0K",
+      "result_entries": [
+        {
+          "name": "A",
+          "value": "1",
+          "source_span": [
+            0,
+            3
+          ]
+        },
+        {
+          "name": "B",
+          "value": "2",
+          "source_span": [
+            5,
+            8
+          ]
+        },
+        {
+          "name": "C",
+          "value": "3",
+          "source_span": [
+            10,
+            13
+          ]
+        }
+      ]
+    },
+    {
+      "name": "add_secret_needs_quotes",
+      "source_b64url": "QT0xCg",
+      "operation": {
+        "op": "add",
+        "name": "TOKEN",
+        "value": "p@ss word#1"
+      },
+      "result_b64url": "QT0xClRPS0VOPSJwQHNzIHdvcmQjMSIK",
+      "result_entries": [
+        {
+          "name": "A",
+          "value": "1",
+          "source_span": [
+            0,
+            3
+          ]
+        },
+        {
+          "name": "TOKEN",
+          "value": "p@ss word#1",
+          "source_span": [
+            4,
+            23
+          ]
+        }
+      ]
+    },
+    {
+      "name": "delete_multiline_entry",
+      "source_b64url": "QT0xCkNFUlQ9IngKeSIgIyBjCkI9Mgo",
+      "operation": {
+        "op": "delete",
+        "index": 1
+      },
+      "result_b64url": "QT0xCkI9Mgo",
+      "result_entries": [
+        {
+          "name": "A",
+          "value": "1",
+          "source_span": [
+            0,
+            3
+          ]
+        },
+        {
+          "name": "B",
+          "value": "2",
+          "source_span": [
+            4,
+            7
+          ]
+        }
+      ]
+    }
+  ],
+  "classification_suggestions": [
+    {
+      "name": "APP_PORT",
+      "suggested_type": "variable"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "suggested_type": "variable"
+    },
+    {
+      "name": "app_env",
+      "suggested_type": "variable"
+    },
+    {
+      "name": "PORT",
+      "suggested_type": "variable"
+    },
+    {
+      "name": "TZ",
+      "suggested_type": "variable"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "suggested_type": "secret"
+    },
+    {
+      "name": "STRIPE_API_KEY",
+      "suggested_type": "secret"
+    },
+    {
+      "name": "GITHUB_TOKEN",
+      "suggested_type": "secret"
+    },
+    {
+      "name": "JWT_SIGNING_KEY",
+      "suggested_type": "secret"
+    },
+    {
+      "name": "DATABASE_URL",
+      "suggested_type": "secret"
+    },
+    {
+      "name": "SENTRY_DSN",
+      "suggested_type": "secret"
+    },
+    {
+      "name": "AUTH_PORT",
+      "suggested_type": "secret"
+    },
+    {
+      "name": "APP_NAME",
+      "suggested_type": "secret"
+    },
+    {
+      "name": "FEATURE_X",
+      "suggested_type": "secret"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "suggested_type": "secret"
+    }
+  ]
+}
