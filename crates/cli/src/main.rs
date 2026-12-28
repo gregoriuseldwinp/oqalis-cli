@@ -3,6 +3,7 @@
 mod api;
 mod commands;
 mod error;
+mod link;
 mod prompt;
 mod store;
 
@@ -48,6 +49,39 @@ enum Command {
     },
     /// Show the signed-in account and this device's state.
     Whoami,
+    /// Link this directory to a project environment (writes .oqalis.json).
+    Link {
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long = "env")]
+        environment: Option<String>,
+        /// Dotenv file, relative to this directory.
+        #[arg(long, default_value = ".env")]
+        file: String,
+        /// Create the project or environment if it does not exist.
+        #[arg(long)]
+        create: bool,
+    },
+    /// Encrypt the linked .env and push it as a new snapshot.
+    Push {
+        /// Overwrite remote changes this device has not pulled.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Pull and decrypt the latest snapshot into the linked .env.
+    Pull {
+        /// Overwrite local changes that were never pushed, or accept a head that
+        /// does not descend from what this device last saw.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Compare the linked .env with the remote.
+    Status,
+    /// List snapshots of the linked environment (metadata only).
+    History {
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
     /// Create, recover or inspect the vault key.
     Vault {
         #[command(subcommand)]
@@ -111,6 +145,16 @@ fn run(cli: Cli) -> Result<(), CliError> {
         } => commands::auth::login(&mut ctx, password, email, workspace),
         Command::Logout { forget_vault_key } => commands::auth::logout(&mut ctx, forget_vault_key),
         Command::Whoami => commands::auth::whoami(&ctx),
+        Command::Link {
+            project,
+            environment,
+            file,
+            create,
+        } => commands::sync::link_dir(&ctx, project, environment, file, create),
+        Command::Push { force } => commands::sync::push(&ctx, force),
+        Command::Pull { force } => commands::sync::pull(&ctx, force),
+        Command::Status => commands::sync::status(&ctx),
+        Command::History { limit } => commands::sync::history(&ctx, limit),
         Command::Vault { command } => match command {
             VaultCommand::Init { email } => commands::vault::init(&mut ctx, email),
             VaultCommand::Recover => commands::vault::recover(&ctx),

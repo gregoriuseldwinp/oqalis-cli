@@ -68,13 +68,24 @@ impl OpenError {
 /// which the document layer must match against the inner `schema_version`.
 pub struct Opened {
     pub payload_schema_version: u32,
+    /// Authenticated through the AAD, so the server cannot relabel it.
+    pub parent_id: Option<Uuid>,
     pub plaintext: Zeroizing<Vec<u8>>,
+}
+
+/// Where a snapshot lives, without its own identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Location {
+    pub workspace_id: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Uuid,
 }
 
 impl std::fmt::Debug for Opened {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Opened")
             .field("payload_schema_version", &self.payload_schema_version)
+            .field("parent_id", &self.parent_id)
             .field("plaintext_len", &self.plaintext.len())
             .finish()
     }
@@ -184,8 +195,35 @@ pub fn open_snapshot(
     buf.truncate(len);
     Ok(Opened {
         payload_schema_version: envelope.payload_schema_version,
+        parent_id: envelope.parent_id,
         plaintext: buf,
     })
+}
+
+/// Opens a snapshot requested by id (e.g. the environment's head) when the
+/// client cannot know its parent in advance. The parent still comes out
+/// authenticated: it is part of the AAD, so a relabelled parent fails GCM.
+/// Callers must check freshness themselves (see the rollback rules).
+pub fn open_snapshot_by_id(
+    vault_key: &VaultKey,
+    location: &Location,
+    snapshot_id: Uuid,
+    wire: SnapshotEnvelopeWire,
+) -> Result<Opened, OpenError> {
+    let parent_id = match wire.parent_id.as_deref() {
+        None => None,
+        Some(p) => Some(
+            oqalis_protocol::parse_canonical_uuid(p, "parent_id").map_err(OpenError::Validation)?,
+        ),
+    };
+    let ctx = SnapshotContext {
+        workspace_id: location.workspace_id,
+        project_id: location.project_id,
+        environment_id: location.environment_id,
+        snapshot_id,
+        parent_id,
+    };
+    open_snapshot(vault_key, &ctx, wire)
 }
 
 #[cfg(test)]
@@ -239,6 +277,33 @@ mod tests {
             seal_snapshot(&vault, &c, b"x"),
             Err(SealError::InvalidContext(_))
         ));
+    }
+
+    #[test]
+    fn open_by_id_authenticates_the_parent() {
+        let vault = VaultKey::generate().unwrap();
+        let parent = Uuid::new_v4();
+        let c = ctx(Some(parent));
+        let loc = Location {
+            workspace_id: c.workspace_id,
+            project_id: c.project_id,
+            environment_id: c.environment_id,
+        };
+        let wire = SnapshotEnvelopeWire::from(&seal_snapshot(&vault, &c, b"x").unwrap());
+
+        let opened = open_snapshot_by_id(&vault, &loc, c.snapshot_id, wire.clone()).unwrap();
+        assert_eq!(opened.parent_id, Some(parent));
+
+        let mut relabelled = wire.clone();
+        relabelled.parent_id = Some(Uuid::new_v4().to_string());
+        assert_eq!(
+            open_snapshot_by_id(&vault, &loc, c.snapshot_id, relabelled).unwrap_err(),
+            OpenError::Authentication
+        );
+        assert_eq!(
+            open_snapshot_by_id(&vault, &loc, Uuid::new_v4(), wire).unwrap_err(),
+            OpenError::Context
+        );
     }
 
     #[test]

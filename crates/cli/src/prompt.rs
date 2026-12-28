@@ -29,6 +29,16 @@ pub fn secret(prompt: &str) -> io::Result<Zeroizing<String>> {
     Ok(trimmed)
 }
 
+/// Asks a yes/no question; anything but y/yes is no. Without a terminal the
+/// answer is always no, so scripts never create things by accident.
+pub fn confirm(question: &str) -> io::Result<bool> {
+    if !io::stdin().is_terminal() {
+        return Ok(false);
+    }
+    let answer = line(&format!("{question} [y/N] "))?;
+    Ok(matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"))
+}
+
 /// Whether we can show something only a human should see (the recovery key).
 pub fn interactive() -> bool {
     io::stdin().is_terminal() && io::stderr().is_terminal()

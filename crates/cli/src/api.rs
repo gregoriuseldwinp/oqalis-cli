@@ -129,6 +129,7 @@ pub struct IssuedToken {
 
 #[derive(Deserialize)]
 pub struct Me {
+    pub id: Uuid,
     pub email: String,
     pub credential: String,
     pub mfa_enabled: bool,
@@ -150,6 +151,63 @@ struct Workspaces {
 #[derive(Deserialize)]
 pub struct VaultEnvelopeJson {
     pub envelope: VaultEnvelopeWire,
+}
+
+#[derive(Deserialize)]
+pub struct Project {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+struct Projects {
+    projects: Vec<Project>,
+}
+
+#[derive(Deserialize)]
+pub struct Environment {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+struct Environments {
+    environments: Vec<Environment>,
+}
+
+/// A snapshot with its opaque envelope. The IDs are informational: clients build
+/// the AAD from the context they requested.
+#[derive(Deserialize)]
+pub struct SnapshotJson {
+    pub id: Uuid,
+    pub revision: i64,
+    pub envelope: oqalis_protocol::SnapshotEnvelopeWire,
+}
+
+#[derive(Deserialize)]
+pub struct Head {
+    pub revision: i64,
+    pub snapshot: Option<SnapshotJson>,
+}
+
+#[derive(Deserialize)]
+pub struct SnapshotMeta {
+    pub id: Uuid,
+    pub revision: i64,
+    pub ciphertext_len: i64,
+    pub actor_id: Uuid,
+    pub created_at: String,
+}
+
+#[derive(Deserialize)]
+struct SnapshotList {
+    snapshots: Vec<SnapshotMeta>,
+}
+
+#[derive(Deserialize)]
+pub struct Pushed {
+    pub snapshot: SnapshotJson,
+    pub replayed: bool,
 }
 
 pub enum DevicePoll {
@@ -363,6 +421,116 @@ impl Api {
             )
             .json(&serde_json::json!({ "expected_version": null, "envelope": envelope }));
         Self::send(req).map(drop)
+    }
+}
+
+impl Api {
+    // ------------------------------------------------------------- metadata
+
+    pub fn projects(&self, token: &str, workspace_id: Uuid) -> Result<Vec<Project>, ApiError> {
+        let path = format!("/v1/workspaces/{workspace_id}/projects");
+        Self::json::<Projects>(self.request(Method::GET, &path, Some(token))).map(|p| p.projects)
+    }
+
+    pub fn create_project(
+        &self,
+        token: &str,
+        workspace_id: Uuid,
+        name: &str,
+    ) -> Result<Project, ApiError> {
+        let path = format!("/v1/workspaces/{workspace_id}/projects");
+        Self::json(
+            self.request(Method::POST, &path, Some(token))
+                .json(&serde_json::json!({ "name": name })),
+        )
+    }
+
+    pub fn environments(
+        &self,
+        token: &str,
+        project_id: Uuid,
+    ) -> Result<Vec<Environment>, ApiError> {
+        let path = format!("/v1/projects/{project_id}/environments");
+        Self::json::<Environments>(self.request(Method::GET, &path, Some(token)))
+            .map(|e| e.environments)
+    }
+
+    pub fn create_environment(
+        &self,
+        token: &str,
+        project_id: Uuid,
+        name: &str,
+    ) -> Result<Environment, ApiError> {
+        let path = format!("/v1/projects/{project_id}/environments");
+        Self::json(
+            self.request(Method::POST, &path, Some(token))
+                .json(&serde_json::json!({ "name": name })),
+        )
+    }
+
+    // ------------------------------------------------------------- snapshots
+
+    pub fn head(&self, token: &str, environment_id: Uuid) -> Result<Head, ApiError> {
+        let path = format!("/v1/environments/{environment_id}/snapshots/head");
+        Self::json(self.request(Method::GET, &path, Some(token)))
+    }
+
+    pub fn snapshot(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        id: Uuid,
+    ) -> Result<SnapshotJson, ApiError> {
+        let path = format!("/v1/environments/{environment_id}/snapshots/{id}");
+        Self::json(self.request(Method::GET, &path, Some(token)))
+    }
+
+    pub fn history(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<SnapshotMeta>, ApiError> {
+        let mut url = self.url(&format!("/v1/environments/{environment_id}/snapshots"));
+        url.query_pairs_mut()
+            .append_pair("limit", &limit.to_string());
+        let req = self.http.get(url).bearer_auth(token);
+        Self::json::<SnapshotList>(req).map(|l| l.snapshots)
+    }
+
+    /// Compare-and-swap push. Retried on network failure with the *same* bytes
+    /// and idempotency key, so a retry can never create a second snapshot.
+    pub fn push(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        expected_revision: i64,
+        envelope: &oqalis_protocol::SnapshotEnvelopeWire,
+        idempotency_key: &str,
+    ) -> Result<Pushed, ApiError> {
+        let path = format!("/v1/environments/{environment_id}/snapshots");
+        let body = serde_json::to_vec(&serde_json::json!({
+            "expected_revision": expected_revision,
+            "envelope": envelope,
+        }))
+        .map_err(|_| ApiError::Protocol)?;
+        let mut delay = Duration::from_secs(1);
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let req = self
+                .request(Method::POST, &path, Some(token))
+                .header("content-type", "application/json")
+                .header("idempotency-key", idempotency_key)
+                .body(body.clone());
+            match Self::json(req) {
+                Err(ApiError::Transport(_)) if attempt < 3 => {
+                    std::thread::sleep(delay);
+                    delay *= 2;
+                }
+                other => return other,
+            }
+        }
     }
 }
 

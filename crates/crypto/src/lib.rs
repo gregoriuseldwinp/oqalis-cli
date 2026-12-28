@@ -13,6 +13,7 @@
 //! pending independent cryptographic review. Do not use with production secrets
 //! until that review is done.
 
+mod fingerprint;
 mod keys;
 mod kw;
 mod snapshot;
@@ -21,10 +22,11 @@ mod vault;
 #[cfg(test)]
 mod vectors;
 
+pub use fingerprint::file_fingerprint;
 pub use keys::{KEY_LEN, RecoveryKey, RecoveryKeyError, VaultKey};
 pub use snapshot::{
-    OpenError, Opened, PAYLOAD_SCHEMA_VERSION, SealError, SnapshotContext, open_snapshot,
-    seal_snapshot,
+    Location, OpenError, Opened, PAYLOAD_SCHEMA_VERSION, SealError, SnapshotContext, open_snapshot,
+    open_snapshot_by_id, seal_snapshot,
 };
 pub use vault::{UnwrapVaultError, unwrap_vault_key, wrap_vault_key};
 

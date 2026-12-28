@@ -5,9 +5,11 @@
 //! - Non-secret settings (API URL, workspace, token id, email) go to a small
 //!   JSON file in the user's config directory, readable by the user only.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use reqwest::Url;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -114,52 +116,101 @@ pub fn config_dir() -> Option<PathBuf> {
         .map(|d| d.join("oqalis"))
 }
 
+fn file_path(name: &str) -> Result<PathBuf, StoreError> {
+    config_dir()
+        .map(|d| d.join(name))
+        .ok_or_else(|| StoreError::Config {
+            path: "(unknown)".to_owned(),
+            reason: "no home or config directory; set OQALIS_CONFIG_DIR".to_owned(),
+        })
+}
+
+/// Reads a JSON file from the config directory; a missing file is the default.
+fn load_json<T: DeserializeOwned + Default>(name: &str) -> Result<T, StoreError> {
+    let path = file_path(name)?;
+    let err = |reason: String| StoreError::Config {
+        path: path.display().to_string(),
+        reason,
+    };
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| err(e.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(err(e.to_string())),
+    }
+}
+
+/// Writes atomically; the directory is 0700 and the file 0600 on Unix.
+fn save_json<T: Serialize>(name: &str, value: &T) -> Result<(), StoreError> {
+    let path = file_path(name)?;
+    let err = |reason: String| StoreError::Config {
+        path: path.display().to_string(),
+        reason,
+    };
+    let dir = path
+        .parent()
+        .ok_or_else(|| err("no parent directory".to_owned()))?;
+    std::fs::create_dir_all(dir).map_err(|e| err(e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| err(e.to_string()))?;
+    }
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| err(e.to_string()))?;
+    write_atomic(&path, &bytes).map_err(|e| err(e.to_string()))
+}
+
 impl Config {
-    fn path() -> Result<PathBuf, StoreError> {
-        config_dir()
-            .map(|d| d.join("config.json"))
-            .ok_or_else(|| StoreError::Config {
-                path: "(unknown)".to_owned(),
-                reason: "no home or config directory; set OQALIS_CONFIG_DIR".to_owned(),
-            })
-    }
-
     pub fn load() -> Result<Self, StoreError> {
-        let path = Self::path()?;
-        let err = |reason: String| StoreError::Config {
-            path: path.display().to_string(),
-            reason,
-        };
-        match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| err(e.to_string())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(err(e.to_string())),
-        }
+        load_json("config.json")
     }
 
-    /// Writes atomically; the directory is 0700 and the file 0600 on Unix.
     pub fn save(&self) -> Result<(), StoreError> {
-        let path = Self::path()?;
-        let err = |reason: String| StoreError::Config {
-            path: path.display().to_string(),
-            reason,
-        };
-        let dir = path
-            .parent()
-            .ok_or_else(|| err("no parent directory".to_owned()))?;
-        std::fs::create_dir_all(dir).map_err(|e| err(e.to_string()))?;
-        let tmp = dir.join(".config.json.tmp");
-        let bytes = serde_json::to_vec_pretty(self).map_err(|e| err(e.to_string()))?;
-        write_private(&tmp, &bytes).map_err(|e| err(e.to_string()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| err(e.to_string()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| err(e.to_string()))?;
-        }
-        Ok(())
+        save_json("config.json", self)
     }
+}
+
+/// What this device last saw of each environment. Used to refuse overwriting
+/// unpulled remote changes or unpushed local edits, and to detect rollbacks.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncState {
+    #[serde(default)]
+    pub environments: BTreeMap<Uuid, EnvState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvState {
+    pub snapshot_id: Uuid,
+    pub revision: i64,
+    /// Keyed fingerprint of the local file as last synced (see `file_fingerprint`).
+    pub file_fingerprint: Option<String>,
+}
+
+impl SyncState {
+    pub fn load() -> Result<Self, StoreError> {
+        load_json("state.json")
+    }
+
+    pub fn save(&self) -> Result<(), StoreError> {
+        save_json("state.json", self)
+    }
+}
+
+/// Writes `bytes` to `path` via a private temporary file in the same directory
+/// and an atomic rename. The result is 0600 on Unix.
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("no file name"))?
+        .to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.oqalis-tmp"));
+    let result = write_private(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[cfg(unix)]

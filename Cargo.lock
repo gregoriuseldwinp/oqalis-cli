@@ -1277,6 +1277,7 @@ dependencies = [
  "hostname",
  "keyring",
  "oqalis-crypto",
+ "oqalis-document",
  "oqalis-protocol",
  "reqwest",
  "rpassword",

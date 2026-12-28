@@ -28,6 +28,11 @@ oqalis login --password           # or: email, password and the emailed code her
 oqalis vault init                 # first device: create the vault, save the recovery key
 oqalis vault recover              # every other device: unlock with the recovery key
 oqalis vault status
+oqalis link --project api --env production [--create]   # writes .oqalis.json here
+oqalis push                       # encrypt .env and push a new snapshot
+oqalis pull                       # decrypt the latest snapshot into .env
+oqalis status                     # local vs remote
+oqalis history
 oqalis whoami
 oqalis logout [--forget-vault-key]
 ```
@@ -48,6 +53,19 @@ oqalis logout [--forget-vault-key]
   `--api-url` or `OQALIS_API_URL`. Redirects are refused so a token is never sent
   elsewhere. Plain http is accepted only for a loopback core with
   `OQALIS_INSECURE_LOOPBACK=true`.
+- `.oqalis.json` holds only IDs, names and the dotenv path, so it can be committed.
+  The path must stay inside the project; a cloned repository cannot make `pull`
+  write elsewhere. `link` warns when the dotenv file is not git-ignored.
+- **No silent overwrites.** `push` refuses while the remote has snapshots this
+  device has not pulled; `pull` refuses to overwrite local edits that were never
+  pushed. `--force` overrides either. Pushes are compare-and-swap with an
+  idempotency key, retried with identical bytes on network errors.
+- **Rollback detection.** Each device remembers the last snapshot it saw. `pull`
+  follows authenticated parent links from the new head back to it and refuses a
+  head that does not descend from it. A fresh device cannot prove freshness this
+  way (documented limitation).
+- Local change detection uses a keyed fingerprint (HMAC under a key derived from
+  the vault key) in `state.json`, so nothing guessable about the file is stored.
 - Secret prompts read from stdin when it is not a terminal (like
   `docker login --password-stdin`), for scripted use.
 
@@ -80,6 +98,6 @@ The tests check, against an independent Python implementation:
 2. ✅ Dotenv dialect and payload document.
 3. ✅ `login` (device flow, plus password + emailed code), `logout`, `whoami`, `vault init`,
    `vault recover`, `vault status`, with keys and tokens in the OS keychain (fail closed).
-4. `link`, `push`, `pull`, `status`, `history`, rollback warnings.
+4. ✅ `link`, `push`, `pull`, `status`, `history`, rollback detection.
 5. `classify`, masked output, `run -- <cmd>`, release builds (GitHub Releases,
    npm with per-platform binary packages and no install scripts, Homebrew).
