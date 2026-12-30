@@ -6,14 +6,14 @@ use zeroize::Zeroizing;
 
 use crate::{RngUnavailable, random};
 
-/// Length of every symmetric key in crypto v1 (256 bits).
+/// Length of every symmetric key (256 bits).
 pub const KEY_LEN: usize = 32;
 
 const RECOVERY_PREFIX: &str = "OQR1-";
 const CHECKSUM_LEN: usize = 4;
 
-/// The vault key: random, one per vault, never derived from the account password.
-/// It wraps every snapshot DEK and never leaves the device unwrapped.
+/// The vault key: random, one per user, never derived from the account password.
+/// It wraps the user's private keys and never leaves the device unwrapped.
 pub struct VaultKey(Zeroizing<[u8; KEY_LEN]>);
 
 impl VaultKey {

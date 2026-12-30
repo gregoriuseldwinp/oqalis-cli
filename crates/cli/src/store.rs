@@ -2,8 +2,9 @@
 //!
 //! - Secrets (the CLI token and vault keys) go only to the OS keychain. When the
 //!   keychain is unavailable the command fails; nothing falls back to a file.
-//! - Non-secret settings (API URL, workspace, token id, email) go to a small
-//!   JSON file in the user's config directory, readable by the user only.
+//! - Non-secret settings (API URL, workspace, token id, email), sync state and
+//!   pinned public keys go to small JSON files in the user's config directory,
+//!   readable by the user only.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -77,9 +78,9 @@ pub fn token_key(api: &Url) -> String {
     format!("cli-token@{}", host_of(api))
 }
 
-/// Keychain entry for one workspace's vault key.
-pub fn vault_key_key(api: &Url, workspace_id: Uuid) -> String {
-    format!("vault-key@{}/{workspace_id}", host_of(api))
+/// Keychain entry for one user's vault key.
+pub fn vault_key_key(api: &Url, user_id: Uuid) -> String {
+    format!("vault-key@{}/user/{user_id}", host_of(api))
 }
 
 /// Non-secret settings remembered between commands.
@@ -90,6 +91,8 @@ pub struct Config {
     pub api_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -198,14 +201,137 @@ impl SyncState {
     }
 }
 
+/// Public keys of other members that this device has accepted, per workspace.
+/// The server can lie about public keys, so a key is pinned on first use and a
+/// different key under the same user and version is never accepted afterwards.
+/// Public keys are not secret; the file only has to resist silent changes by
+/// the server, which never sees it.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pins {
+    #[serde(default)]
+    pub workspaces: BTreeMap<Uuid, BTreeMap<Uuid, BTreeMap<i32, String>>>,
+    /// Loaded from the file named by `OQALIS_PINS`: nothing is added to it.
+    #[serde(skip)]
+    read_only: bool,
+}
+
+/// A CI runner or server has nobody to compare fingerprints. It gets the keys
+/// to trust from this file (written by `oqalis keys export` on a device where
+/// a person confirmed them) and trusts no other key.
+pub const PINS_ENV: &str = "OQALIS_PINS";
+
+impl Pins {
+    pub fn load() -> Result<Self, StoreError> {
+        let Some(path) = std::env::var_os(PINS_ENV).filter(|p| !p.is_empty()) else {
+            return load_json("pins.json");
+        };
+        let err = |reason: String| StoreError::Config {
+            path: PathBuf::from(&path).display().to_string(),
+            reason,
+        };
+        let bytes = std::fs::read(&path).map_err(|e| err(e.to_string()))?;
+        let mut pins: Self = serde_json::from_slice(&bytes).map_err(|e| err(e.to_string()))?;
+        pins.read_only = true;
+        Ok(pins)
+    }
+
+    pub fn save(&self) -> Result<(), StoreError> {
+        if self.read_only {
+            return Ok(());
+        }
+        save_json("pins.json", self)
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// The pins of one workspace, for `oqalis keys export`.
+    pub fn only(&self, workspace_id: Uuid) -> Self {
+        Self {
+            workspaces: self
+                .workspaces
+                .get(&workspace_id)
+                .map(|w| BTreeMap::from([(workspace_id, w.clone())]))
+                .unwrap_or_default(),
+            read_only: false,
+        }
+    }
+
+    /// The pinned key of this user and version, base64url.
+    pub fn get(&self, workspace_id: Uuid, user_id: Uuid, version: i32) -> Option<&str> {
+        self.workspaces
+            .get(&workspace_id)?
+            .get(&user_id)?
+            .get(&version)
+            .map(String::as_str)
+    }
+
+    /// Whether any key of this user was pinned before.
+    pub fn knows(&self, workspace_id: Uuid, user_id: Uuid) -> bool {
+        self.workspaces
+            .get(&workspace_id)
+            .is_some_and(|w| w.contains_key(&user_id))
+    }
+
+    /// Drops every pinned key of this user. Returns whether there was one.
+    pub fn forget(&mut self, workspace_id: Uuid, user_id: Uuid) -> bool {
+        self.workspaces
+            .get_mut(&workspace_id)
+            .is_some_and(|w| w.remove(&user_id).is_some())
+    }
+
+    pub fn pin(&mut self, workspace_id: Uuid, user_id: Uuid, version: i32, public_key: &str) {
+        self.workspaces
+            .entry(workspace_id)
+            .or_default()
+            .entry(user_id)
+            .or_default()
+            .insert(version, public_key.to_owned());
+    }
+}
+
+/// The highest key version this device has seen per environment. A server
+/// that reports a lower one is serving an older key and is refused.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyVersions {
+    #[serde(default)]
+    environments: BTreeMap<Uuid, i32>,
+}
+
+impl KeyVersions {
+    pub fn load() -> Result<Self, StoreError> {
+        load_json("key-versions.json")
+    }
+
+    pub fn save(&self) -> Result<(), StoreError> {
+        save_json("key-versions.json", self)
+    }
+
+    /// 0 when this device never saw a key of the environment.
+    pub fn get(&self, environment_id: Uuid) -> i32 {
+        self.environments.get(&environment_id).copied().unwrap_or(0)
+    }
+
+    pub fn set(&mut self, environment_id: Uuid, version: i32) {
+        self.environments.insert(environment_id, version);
+    }
+}
+
 /// Writes `bytes` to `path` via a private temporary file in the same directory
 /// and an atomic rename. The result is 0600 on Unix.
+///
+/// The temporary name is random and created exclusively, so a name planted in
+/// advance (a symlink committed to a repository, say) is never written through.
+/// The rename replaces `path` itself, also when that is a symlink.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| std::io::Error::other("no file name"))?
         .to_string_lossy();
-    let tmp = path.with_file_name(format!(".{name}.oqalis-tmp"));
+    let tmp = path.with_file_name(format!(".{name}.{}.oqalis-tmp", Uuid::new_v4().simple()));
     let result = write_private(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -217,10 +343,11 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
+    // `create_new` is O_CREAT | O_EXCL: it fails on anything already there,
+    // including a symlink, instead of following or truncating it.
     let mut f = std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(path)?;
     f.write_all(bytes)?;
@@ -229,7 +356,13 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, bytes)
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 #[cfg(test)]
@@ -264,16 +397,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_are_scoped_by_api_host_and_workspace() {
+    fn keys_are_scoped_by_api_host_and_user() {
         let a = Url::parse("https://api.oqalis.my.id").unwrap();
         let b = Url::parse("http://127.0.0.1:8080").unwrap();
-        let ws = Uuid::nil();
+        let user = Uuid::nil();
         assert_eq!(token_key(&a), "cli-token@api.oqalis.my.id");
         assert_eq!(token_key(&b), "cli-token@127.0.0.1:8080");
         assert_eq!(
-            vault_key_key(&a, ws),
-            "vault-key@api.oqalis.my.id/00000000-0000-0000-0000-000000000000"
+            vault_key_key(&a, user),
+            "vault-key@api.oqalis.my.id/user/00000000-0000-0000-0000-000000000000"
         );
+    }
+
+    #[test]
+    fn pins_are_per_workspace_user_and_version() {
+        let (ws, other_ws, user) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut pins = Pins::default();
+        assert!(!pins.knows(ws, user));
+        pins.pin(ws, user, 1, "key-one");
+        assert_eq!(pins.get(ws, user, 1), Some("key-one"));
+        assert_eq!(pins.get(ws, user, 2), None, "a new version is not trusted");
+        assert!(pins.knows(ws, user));
+        assert!(
+            !pins.knows(other_ws, user),
+            "trust does not cross workspaces"
+        );
+        let back: Pins = serde_json::from_str(&serde_json::to_string(&pins).unwrap()).unwrap();
+        assert_eq!(back, pins);
+        assert!(pins.forget(ws, user));
+        assert!(!pins.forget(ws, user));
+        assert!(!pins.knows(ws, user));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_never_follows_a_planted_symlink() {
+        let dir = std::env::temp_dir().join(format!("oqalis-write-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("victim");
+        std::fs::write(&victim, b"untouched").unwrap();
+        // The old predictable temporary name, and the target itself, as symlinks.
+        std::os::unix::fs::symlink(&victim, dir.join("..env.oqalis-tmp")).unwrap();
+        std::os::unix::fs::symlink(&victim, dir.join(".env")).unwrap();
+
+        write_atomic(&dir.join(".env"), b"SECRET=1\n").unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+        let meta = std::fs::symlink_metadata(dir.join(".env")).unwrap();
+        assert!(meta.file_type().is_file(), "the symlink was replaced");
+        assert_eq!(std::fs::read(dir.join(".env")).unwrap(), b"SECRET=1\n");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn key_versions_default_to_zero() {
+        let env = Uuid::new_v4();
+        let mut seen = KeyVersions::default();
+        assert_eq!(seen.get(env), 0);
+        seen.set(env, 3);
+        assert_eq!(seen.get(env), 3);
+        assert_eq!(seen.get(Uuid::new_v4()), 0);
     }
 
     #[test]

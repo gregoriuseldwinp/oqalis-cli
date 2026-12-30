@@ -389,7 +389,10 @@ fn check_entry(v: &Value) -> Option<ShapedEntry<'_>> {
     })
 }
 
-fn exact_object<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a serde_json::Map<String, Value>> {
+pub(crate) fn exact_object<'a>(
+    v: &'a Value,
+    keys: &[&str],
+) -> Option<&'a serde_json::Map<String, Value>> {
     let obj = v.as_object()?;
     (obj.len() == keys.len() && keys.iter().all(|k| obj.contains_key(*k))).then_some(obj)
 }

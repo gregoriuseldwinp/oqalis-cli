@@ -1,6 +1,6 @@
 [package]
 name = "oqalis-crypto"
-description = "Client-side snapshot sealing and vault key handling for OQALIS crypto v1 (AES-256-GCM + AES-256-KW)."
+description = "Client-side snapshot sealing and vault key handling for OQALIS crypto v2 (AES-256-GCM, AES-256-KW, HPKE)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-hex = "0.4"
+hex.workspace = true
 serde_json.workspace = true
 
 [lints]

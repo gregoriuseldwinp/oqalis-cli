@@ -29,11 +29,22 @@ fn describe(e: &ApiError) -> String {
         Some("invalid_credentials") => "email or password is incorrect",
         Some("invalid_code") => "that code is not valid",
         Some("expired_token") => "the code or token has expired",
-        Some("unauthenticated") => "your sign-in has ended or was revoked; run `oqalis login`",
+        Some("unauthenticated") => {
+            "your sign-in has ended or was revoked; run `oqalis login` (or replace OQALIS_TOKEN)"
+        }
         Some("rate_limited") => "too many attempts; wait a minute and try again",
         Some("unavailable") => "OQALIS is unavailable right now; try again shortly",
         Some("access_denied") => "the request was denied",
-        Some("forbidden") => "this token is not allowed to do that",
+        Some("forbidden") => {
+            "not allowed: this token's scopes or your role in the workspace do not cover that"
+        }
+        Some("payment_required") => {
+            "this workspace is restricted until its open invoice is paid: reading works, changes do not"
+        }
+        Some("vault_not_initialized") => {
+            "your account has no vault or key pair yet; run `oqalis vault init`"
+        }
+        Some("module_not_in_plan") => "this workspace's plan does not include that",
         Some("not_found") => "not found",
         _ => return e.to_string(),
     };

@@ -8,9 +8,10 @@ const PARENT: &str = "1c5a8f6b-4d2e-4f30-8b9c-8d7e6f5a4b3c";
 
 fn wire() -> SnapshotEnvelopeWire {
     SnapshotEnvelopeWire {
-        crypto_version: 1,
+        crypto_version: 2,
         payload_schema_version: 1,
         algorithm: SNAPSHOT_ALGORITHM.into(),
+        env_key_version: 1,
         snapshot_id: SNAP.into(),
         parent_id: Some(PARENT.into()),
         nonce: encode_b64url(&[7u8; NONCE_LEN]),
@@ -35,7 +36,7 @@ fn rejects_unknown_fields_in_json() {
 #[test]
 fn rejects_each_malformed_field() {
     let cases: Vec<(fn(&mut SnapshotEnvelopeWire), ProtocolError)> = vec![
-        (|w| w.crypto_version = 2, ProtocolError::UnsupportedVersion),
+        (|w| w.crypto_version = 1, ProtocolError::UnsupportedVersion),
         (
             |w| w.payload_schema_version = 0,
             ProtocolError::UnsupportedPayloadSchema,
@@ -117,12 +118,12 @@ fn aad_known_answer() {
     let pa = Uuid::parse_str("00000000-0000-4000-8000-000000000005").unwrap();
 
     assert_eq!(
-        String::from_utf8(snapshot_aad(1, 1, ws, pj, en, sn, Some(pa))).unwrap(),
-        r#"{"crypto_version":1,"environment_id":"00000000-0000-4000-8000-000000000003","parent_id":"00000000-0000-4000-8000-000000000005","payload_schema_version":1,"project_id":"00000000-0000-4000-8000-000000000002","snapshot_id":"00000000-0000-4000-8000-000000000004","workspace_id":"00000000-0000-4000-8000-000000000001"}"#
+        String::from_utf8(snapshot_aad(2, 1, 3, ws, pj, en, sn, Some(pa))).unwrap(),
+        r#"{"crypto_version":2,"env_key_version":3,"environment_id":"00000000-0000-4000-8000-000000000003","parent_id":"00000000-0000-4000-8000-000000000005","payload_schema_version":1,"project_id":"00000000-0000-4000-8000-000000000002","snapshot_id":"00000000-0000-4000-8000-000000000004","workspace_id":"00000000-0000-4000-8000-000000000001"}"#
     );
     assert_eq!(
-        String::from_utf8(snapshot_aad(1, 1, ws, pj, en, sn, None)).unwrap(),
-        r#"{"crypto_version":1,"environment_id":"00000000-0000-4000-8000-000000000003","parent_id":null,"payload_schema_version":1,"project_id":"00000000-0000-4000-8000-000000000002","snapshot_id":"00000000-0000-4000-8000-000000000004","workspace_id":"00000000-0000-4000-8000-000000000001"}"#
+        String::from_utf8(snapshot_aad(2, 1, 3, ws, pj, en, sn, None)).unwrap(),
+        r#"{"crypto_version":2,"env_key_version":3,"environment_id":"00000000-0000-4000-8000-000000000003","parent_id":null,"payload_schema_version":1,"project_id":"00000000-0000-4000-8000-000000000002","snapshot_id":"00000000-0000-4000-8000-000000000004","workspace_id":"00000000-0000-4000-8000-000000000001"}"#
     );
 }
 
@@ -136,17 +137,18 @@ fn aad_matches_generic_canonical_json() {
         "environment_id": ids[2].to_string(),
         "snapshot_id": ids[3].to_string(),
         "parent_id": ids[4].to_string(),
-        "crypto_version": 1,
+        "crypto_version": 2,
+        "env_key_version": 4,
         "payload_schema_version": 7,
     });
-    let got = snapshot_aad(1, 7, ids[0], ids[1], ids[2], ids[3], Some(ids[4]));
+    let got = snapshot_aad(2, 7, 4, ids[0], ids[1], ids[2], ids[3], Some(ids[4]));
     assert_eq!(got, serde_json::to_vec(&expected).unwrap());
 }
 
 #[test]
 fn vault_envelope_validation() {
     let ok = VaultEnvelopeWire {
-        crypto_version: 1,
+        crypto_version: 2,
         algorithm: VAULT_ALGORITHM.into(),
         version: 1,
         wrapped_vault_key: encode_b64url(&[3; WRAPPED_KEY_LEN]),
@@ -164,8 +166,8 @@ fn vault_envelope_validation() {
 fn aad_binds_payload_schema_version() {
     let id = Uuid::new_v4();
     assert_ne!(
-        snapshot_aad(1, 1, id, id, id, id, None),
-        snapshot_aad(1, 2, id, id, id, id, None)
+        snapshot_aad(2, 1, 1, id, id, id, id, None),
+        snapshot_aad(2, 2, 1, id, id, id, id, None)
     );
 }
 

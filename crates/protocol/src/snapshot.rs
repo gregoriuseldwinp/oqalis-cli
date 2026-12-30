@@ -6,7 +6,7 @@ use crate::{
     WRAPPED_KEY_LEN, decode_b64url, encode_b64url, parse_canonical_uuid,
 };
 
-/// AES-256-GCM content encryption, DEK wrapped with AES-256-KW under the vault key.
+/// AES-256-GCM content encryption, DEK wrapped with AES-256-KW under the environment key.
 pub const SNAPSHOT_ALGORITHM: &str = "A256GCM+A256KW";
 /// Maximum serialized structured document per snapshot (256 KiB), including the
 /// base64url source copy and parsed entries. Clients enforce it before encrypting;
@@ -22,6 +22,8 @@ pub struct SnapshotEnvelopeWire {
     pub crypto_version: u32,
     pub payload_schema_version: u32,
     pub algorithm: String,
+    /// Version of the environment key that wraps the DEK.
+    pub env_key_version: i32,
     pub snapshot_id: String,
     pub parent_id: Option<String>,
     pub nonce: String,
@@ -34,6 +36,7 @@ pub struct SnapshotEnvelopeWire {
 pub struct SnapshotEnvelope {
     pub crypto_version: u32,
     pub payload_schema_version: u32,
+    pub env_key_version: i32,
     pub snapshot_id: Uuid,
     pub parent_id: Option<Uuid>,
     pub nonce: Vec<u8>,
@@ -53,6 +56,9 @@ impl TryFrom<SnapshotEnvelopeWire> for SnapshotEnvelope {
         }
         if w.algorithm != SNAPSHOT_ALGORITHM {
             return Err(ProtocolError::UnsupportedAlgorithm);
+        }
+        if w.env_key_version < 1 {
+            return Err(ProtocolError::Range("env_key_version"));
         }
         let snapshot_id = parse_canonical_uuid(&w.snapshot_id, "snapshot_id")?;
         let parent_id = w
@@ -84,6 +90,7 @@ impl TryFrom<SnapshotEnvelopeWire> for SnapshotEnvelope {
         Ok(Self {
             crypto_version: w.crypto_version,
             payload_schema_version: w.payload_schema_version,
+            env_key_version: w.env_key_version,
             snapshot_id,
             parent_id,
             nonce,
@@ -99,6 +106,7 @@ impl From<&SnapshotEnvelope> for SnapshotEnvelopeWire {
             crypto_version: e.crypto_version,
             payload_schema_version: e.payload_schema_version,
             algorithm: SNAPSHOT_ALGORITHM.to_owned(),
+            env_key_version: e.env_key_version,
             snapshot_id: e.snapshot_id.hyphenated().to_string(),
             parent_id: e.parent_id.map(|p| p.hyphenated().to_string()),
             nonce: encode_b64url(&e.nonce),
@@ -114,9 +122,11 @@ impl From<&SnapshotEnvelope> for SnapshotEnvelopeWire {
 ///
 /// Clients must compute this from the resource context they *expect* (the
 /// environment they asked for), not from values echoed by the server.
+#[allow(clippy::too_many_arguments)]
 pub fn snapshot_aad(
     crypto_version: u32,
     payload_schema_version: u32,
+    env_key_version: i32,
     workspace_id: Uuid,
     project_id: Uuid,
     environment_id: Uuid,
@@ -129,11 +139,12 @@ pub fn snapshot_aad(
     };
     format!(
         concat!(
-            "{{\"crypto_version\":{},\"environment_id\":\"{}\",\"parent_id\":{},",
+            "{{\"crypto_version\":{},\"env_key_version\":{},\"environment_id\":\"{}\",\"parent_id\":{},",
             "\"payload_schema_version\":{},\"project_id\":\"{}\",\"snapshot_id\":\"{}\",",
             "\"workspace_id\":\"{}\"}}"
         ),
         crypto_version,
+        env_key_version,
         environment_id.hyphenated(),
         parent,
         payload_schema_version,

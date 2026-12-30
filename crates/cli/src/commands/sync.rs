@@ -1,48 +1,42 @@
 //! `link`, `push`, `pull`, `status` and `history`.
 
+use std::path::Path;
+
 use oqalis_crypto::{
     OpenError, PAYLOAD_SCHEMA_VERSION, SnapshotContext, VaultKey, file_fingerprint,
     open_snapshot_by_id, seal_snapshot,
 };
-use oqalis_document::{Document, EntryType};
-use oqalis_protocol::{SnapshotEnvelopeWire, decode_b64url};
+use oqalis_document::{Document, EntryType, suggest_type};
+use oqalis_protocol::SnapshotEnvelopeWire;
 use uuid::Uuid;
 
 use crate::Ctx;
+use crate::api::Pushed;
+use crate::commands::keys::{self, Access, notice_waiting, unlock};
+use crate::commands::updates;
 use crate::error::CliError;
 use crate::link::{self, Link, Linked, check_file_path};
 use crate::prompt;
-use crate::store::{EnvState, SyncState, vault_key_key, write_atomic};
+use crate::store::{EnvState, SyncState, write_atomic};
 
 /// How far `pull` walks back through parents to prove the new head descends
 /// from what this device last saw.
 const MAX_ANCESTRY_STEPS: usize = 50;
 
-fn linked(ctx: &Ctx) -> Result<Linked, CliError> {
+pub(super) fn linked(ctx: &Ctx) -> Result<Linked, CliError> {
     let cwd = std::env::current_dir()?;
     let linked = link::find(&cwd)
         .map_err(|e| CliError::msg(e.to_string()))?
         .ok_or_else(|| CliError::msg("this directory is not linked; run `oqalis link`"))?;
-    if linked.link.workspace_id != ctx.workspace()? {
+    link::refuse_symlinks(&linked.dir, &linked.link.file).map_err(CliError::msg)?;
+    // An access token from the environment is bound to its workspace by the
+    // server, which answers "not found" for any other.
+    if ctx.env.token.is_none() && linked.link.workspace_id != ctx.workspace()? {
         return Err(CliError::msg(
             "this directory is linked to another workspace than the one this device is signed in to",
         ));
     }
     Ok(linked)
-}
-
-fn vault_key(ctx: &Ctx, workspace_id: Uuid) -> Result<VaultKey, CliError> {
-    let stored = ctx
-        .store
-        .get(&vault_key_key(ctx.api.base(), workspace_id))?
-        .ok_or_else(|| CliError::msg("no vault key on this device; run `oqalis vault recover`"))?;
-    let bytes: [u8; 32] = decode_b64url(&stored, "vault_key")
-        .ok()
-        .and_then(|b| b.try_into().ok())
-        .ok_or_else(|| {
-            CliError::msg("the vault key in the keychain is damaged; run `oqalis vault recover`")
-        })?;
-    Ok(VaultKey::from_bytes(bytes))
 }
 
 fn open_error(id: Uuid, e: &OpenError) -> CliError {
@@ -53,22 +47,33 @@ fn open_error(id: Uuid, e: &OpenError) -> CliError {
 }
 
 /// The environment's head, authenticated and validated.
-struct Remote {
-    snapshot_id: Uuid,
-    revision: i64,
-    parent_id: Option<Uuid>,
-    document: Document,
+pub(super) struct Remote {
+    pub snapshot_id: Uuid,
+    pub revision: i64,
+    pub parent_id: Option<Uuid>,
+    pub document: Document,
 }
 
-fn open_remote(
+/// Opens one envelope with the key version it names. A relabelled version
+/// either names a key this user does not hold or fails authentication.
+fn open_envelope(
     linked: &Linked,
-    vault: &VaultKey,
+    access: &Access,
+    id: Uuid,
+    envelope: SnapshotEnvelopeWire,
+) -> Result<oqalis_crypto::Opened, CliError> {
+    let key = access.keys.get(envelope.env_key_version)?;
+    open_snapshot_by_id(key, &linked.location(), id, envelope).map_err(|e| open_error(id, &e))
+}
+
+pub(super) fn open_remote(
+    linked: &Linked,
+    access: &Access,
     id: Uuid,
     revision: i64,
     envelope: SnapshotEnvelopeWire,
 ) -> Result<Remote, CliError> {
-    let opened = open_snapshot_by_id(vault, &linked.location(), id, envelope)
-        .map_err(|e| open_error(id, &e))?;
+    let opened = open_envelope(linked, access, id, envelope)?;
     let document = Document::from_plaintext(&opened.plaintext, opened.payload_schema_version)
         .map_err(|e| {
             CliError::msg(format!(
@@ -85,15 +90,15 @@ fn open_remote(
 }
 
 /// Head revision (0 when empty) and the opened head snapshot, if any.
-fn fetch_head(
+pub(super) fn fetch_head(
     ctx: &Ctx,
     token: &str,
     linked: &Linked,
-    vault: &VaultKey,
+    access: &Access,
 ) -> Result<(i64, Option<Remote>), CliError> {
     let head = ctx.api.head(token, linked.link.environment_id)?;
     let remote = match head.snapshot {
-        Some(s) => Some(open_remote(linked, vault, s.id, s.revision, s.envelope)?),
+        Some(s) => Some(open_remote(linked, access, s.id, s.revision, s.envelope)?),
         None => None,
     };
     Ok((head.revision, remote))
@@ -112,7 +117,7 @@ fn ancestry(
     ctx: &Ctx,
     token: &str,
     linked: &Linked,
-    vault: &VaultKey,
+    access: &Access,
     head: &Remote,
     last: &EnvState,
 ) -> Result<Ancestry, CliError> {
@@ -135,14 +140,150 @@ fn ancestry(
             Err(e) if e.status() == Some(404) => return Ok(Ancestry::Unproven),
             Err(e) => return Err(e.into()),
         };
-        let opened = open_snapshot_by_id(vault, &linked.location(), id, snap.envelope)
-            .map_err(|e| open_error(id, &e))?;
-        next = opened.parent_id;
+        // A step sealed under a key version this user was never given cannot
+        // be followed; that is unproven, not an error of its own.
+        if access.keys.get(snap.envelope.env_key_version).is_err() {
+            return Ok(Ancestry::Unproven);
+        }
+        next = open_envelope(linked, access, id, snap.envelope)?.parent_id;
     }
     Ok(Ancestry::Unproven)
 }
 
-fn summary(doc: &Document) -> String {
+/// The head for commands that show or inject it without writing the file.
+/// Refuses a head that does not descend from what this device last saw.
+pub(super) fn trusted_head(
+    ctx: &Ctx,
+    token: &str,
+    linked: &Linked,
+    access: &Access,
+) -> Result<Remote, CliError> {
+    let (_, remote) = fetch_head(ctx, token, linked, access)?;
+    let remote = remote.ok_or_else(|| {
+        CliError::msg(format!(
+            "nothing has been pushed to {}/{} yet",
+            linked.link.project, linked.link.environment
+        ))
+    })?;
+    let state = SyncState::load()?;
+    if let Some(last) = state.environments.get(&linked.link.environment_id)
+        && matches!(
+            ancestry(ctx, token, linked, access, &remote, last)?,
+            Ancestry::Unproven
+        )
+    {
+        return Err(CliError::msg(format!(
+            "the server's head (revision {}) does not descend from revision {} that this device last saw; \
+             refusing to use it. Run `oqalis pull` to review.",
+            remote.revision, last.revision
+        )));
+    }
+    Ok(remote)
+}
+
+/// Seals `doc` and pushes it on top of `parent` (compare-and-swap). Creates
+/// the environment's next key version first when one is needed.
+pub(super) fn push_document(
+    ctx: &Ctx,
+    token: &str,
+    linked: &Linked,
+    access: &mut Access,
+    head_revision: i64,
+    parent: Option<Uuid>,
+    doc: &Document,
+) -> Result<Pushed, CliError> {
+    let plaintext = doc
+        .to_plaintext()
+        .map_err(|e| CliError::msg(e.to_string()))?;
+    let location = linked.location();
+    let name = format!("{}/{}", linked.link.project, linked.link.environment);
+
+    // The key can be replaced between reading it and pushing; then the server
+    // refuses and the snapshot is sealed again under the new key.
+    for attempt in 0..2 {
+        let ctx_snapshot = SnapshotContext {
+            workspace_id: location.workspace_id,
+            project_id: location.project_id,
+            environment_id: location.environment_id,
+            snapshot_id: Uuid::new_v4(),
+            parent_id: parent,
+        };
+        let key = access.keys.for_writing(ctx, token, &access.me, &name)?;
+        let envelope = seal_snapshot(key, &ctx_snapshot, &plaintext)
+            .map_err(|e| CliError::msg(e.to_string()))?;
+        debug_assert_eq!(envelope.payload_schema_version, PAYLOAD_SCHEMA_VERSION);
+        let wire = SnapshotEnvelopeWire::from(&envelope);
+
+        return match ctx.api.push(
+            token,
+            linked.link.environment_id,
+            head_revision,
+            &wire,
+            &ctx_snapshot.snapshot_id.to_string(),
+        ) {
+            // Rollback detection later relies on this id, so it must be the one
+            // sealed into the envelope, not whatever the server answers.
+            Ok(p) if p.snapshot.id != ctx_snapshot.snapshot_id => Err(CliError::msg(
+                "the server answered the push with a different snapshot than the one sent; refusing to record it",
+            )),
+            Ok(p) => Ok(p),
+            Err(e)
+                if attempt == 0
+                    && matches!(
+                        e.code(),
+                        Some("stale_environment_key" | "environment_key_required")
+                    ) =>
+            {
+                access.refresh(ctx, token)?;
+                continue;
+            }
+            Err(e) if matches!(e.code(), Some("stale_revision" | "unexpected_parent")) => {
+                Err(CliError::msg(
+                    "someone pushed to this environment meanwhile; run `oqalis pull`, then try again",
+                ))
+            }
+            Err(e) if e.code() == Some("quota_exceeded") => Err(CliError::msg(
+                "this environment reached its plan's snapshot limit; prune old history in the dashboard",
+            )),
+            Err(e) => Err(e.into()),
+        };
+    }
+    Err(CliError::msg(
+        "this environment's key keeps changing; try again",
+    ))
+}
+
+/// Whether the local file may be replaced by `new` without losing work: it is
+/// missing, already equal, or unchanged since this device last synced it.
+pub(super) fn local_is_replaceable(
+    path: &Path,
+    vault: &VaultKey,
+    last: Option<&EnvState>,
+    new: &[u8],
+) -> Result<bool, CliError> {
+    match std::fs::read(path) {
+        Ok(local) => Ok(local == new
+            || last
+                .and_then(|l| l.file_fingerprint.as_deref())
+                .is_some_and(|fp| fp == file_fingerprint(vault, &local))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Replaces the local file atomically; an identical file is left untouched.
+pub(super) fn write_local(path: &Path, new: &[u8]) -> Result<(), CliError> {
+    if std::fs::read(path).is_ok_and(|local| local == new) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_atomic(path, new)?;
+    Ok(())
+}
+
+pub(super) fn summary(doc: &Document) -> String {
     let secrets = doc
         .entries()
         .iter()
@@ -165,7 +306,7 @@ fn warn_duplicates(doc: &Document) {
     }
 }
 
-fn display_path(linked: &Linked) -> String {
+pub(super) fn display_path(linked: &Linked) -> String {
     linked.link.file.clone()
 }
 
@@ -182,7 +323,18 @@ pub fn link_dir(
     let token = ctx.token()?;
     let ws = ctx.workspace()?;
 
-    let projects = ctx.api.projects(&token, ws)?;
+    let projects = match ctx.api.projects(&token, ws) {
+        Ok(p) => p,
+        // Core hides the workspace's project list from a token limited to one project.
+        Err(e) if e.status() == Some(404) => {
+            return Err(CliError::msg(
+                "this token cannot list projects (it is limited to one project). \
+                 Link from a device approved for all projects and commit .oqalis.json, \
+                 or sign in again and approve all projects.",
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    };
     let project_name = match project {
         Some(p) => p,
         None => {
@@ -269,16 +421,27 @@ fn warn_if_not_gitignored(dir: &std::path::Path, file: &str) {
 pub fn push(ctx: &Ctx, force: bool) -> Result<(), CliError> {
     let linked = linked(ctx)?;
     let token = ctx.token()?;
-    let vault = vault_key(ctx, linked.link.workspace_id)?;
+    let mut access = unlock(ctx, &token, &linked)?;
     let path = linked.env_file();
     let source = std::fs::read(&path)
         .map_err(|e| CliError::msg(format!("cannot read {}: {e}", display_path(&linked))))?;
 
-    let (head_revision, remote) = fetch_head(ctx, &token, &linked, &vault)?;
+    let (head_revision, remote) = fetch_head(ctx, &token, &linked, &access)?;
     let mut state = SyncState::load()?;
     let env_id = linked.link.environment_id;
     let last = state.environments.get(&env_id).cloned();
 
+    if remote.is_none()
+        && let Some(l) = &last
+        && !force
+    {
+        return Err(CliError::msg(format!(
+            "the server says nothing was ever pushed here, but this device saw revision {}. \
+             The environment may have been recreated, or the server may be hiding its history. \
+             Re-run with `--force` only if you expected this.",
+            l.revision
+        )));
+    }
     if let Some(r) = &remote {
         let in_sync = last
             .as_ref()
@@ -310,60 +473,28 @@ pub fn push(ctx: &Ctx, force: bool) -> Result<(), CliError> {
             env_id,
             r.snapshot_id,
             r.revision,
-            &vault,
+            &access.me.vault,
             doc.source(),
         )?;
         eprintln!("Already up to date (revision {}).", r.revision);
         return Ok(());
     }
 
-    let plaintext = doc
-        .to_plaintext()
-        .map_err(|e| CliError::msg(e.to_string()))?;
-    let location = linked.location();
-    let ctx_snapshot = SnapshotContext {
-        workspace_id: location.workspace_id,
-        project_id: location.project_id,
-        environment_id: location.environment_id,
-        snapshot_id: Uuid::new_v4(),
-        parent_id: remote.as_ref().map(|r| r.snapshot_id),
-    };
-    let envelope = seal_snapshot(&vault, &ctx_snapshot, &plaintext)
-        .map_err(|e| CliError::msg(e.to_string()))?;
-    debug_assert_eq!(envelope.payload_schema_version, PAYLOAD_SCHEMA_VERSION);
-    let wire = SnapshotEnvelopeWire::from(&envelope);
-
-    let pushed = match ctx.api.push(
+    let pushed = push_document(
+        ctx,
         &token,
-        env_id,
+        &linked,
+        &mut access,
         head_revision,
-        &wire,
-        &ctx_snapshot.snapshot_id.to_string(),
-    ) {
-        Ok(p) => p,
-        Err(e) if matches!(e.code(), Some("stale_revision" | "unexpected_parent")) => {
-            return Err(CliError::msg(
-                "someone pushed to this environment meanwhile; run `oqalis pull`, then push again",
-            ));
-        }
-        Err(e) if e.code() == Some("vault_not_initialized") => {
-            return Err(CliError::msg(
-                "this workspace has no vault yet; run `oqalis vault init`",
-            ));
-        }
-        Err(e) if e.code() == Some("quota_exceeded") => {
-            return Err(CliError::msg(
-                "this environment reached its plan's snapshot limit; prune old history in the dashboard",
-            ));
-        }
-        Err(e) => return Err(e.into()),
-    };
+        remote.as_ref().map(|r| r.snapshot_id),
+        &doc,
+    )?;
     record(
         &mut state,
         env_id,
         pushed.snapshot.id,
         pushed.snapshot.revision,
-        &vault,
+        &access.me.vault,
         doc.source(),
     )?;
     eprintln!(
@@ -379,10 +510,35 @@ pub fn push(ctx: &Ctx, force: bool) -> Result<(), CliError> {
             ""
         }
     );
+    suggest_variables(&doc, remote.as_ref().map(|r| &r.document));
+    notice_waiting(ctx, &token, linked.link.workspace_id);
     Ok(())
 }
 
-fn record(
+/// New entries are stored as secret. Point out the ones whose name is known
+/// plain configuration; the user decides.
+fn suggest_variables(doc: &Document, previous: Option<&Document>) {
+    let names: Vec<&str> = doc
+        .entries()
+        .iter()
+        .filter(|e| previous.is_none_or(|p| p.entries().iter().all(|o| o.id != e.id)))
+        .filter(|e| suggest_type(&e.name) == EntryType::Variable)
+        .map(|e| e.name.as_str())
+        .collect();
+    if !names.is_empty() {
+        eprintln!(
+            "note: {} look like plain configuration but are stored as secret (masked). \
+             To show their values: `oqalis classify{}`.",
+            names.join(", "),
+            names
+                .iter()
+                .map(|n| format!(" --variable {n}"))
+                .collect::<String>()
+        );
+    }
+}
+
+pub(super) fn record(
     state: &mut SyncState,
     env_id: Uuid,
     snapshot_id: Uuid,
@@ -407,9 +563,19 @@ fn record(
 pub fn pull(ctx: &Ctx, force: bool) -> Result<(), CliError> {
     let linked = linked(ctx)?;
     let token = ctx.token()?;
-    let vault = vault_key(ctx, linked.link.workspace_id)?;
-    let (_, remote) = fetch_head(ctx, &token, &linked, &vault)?;
+    let mut access = unlock(ctx, &token, &linked)?;
+    let (head_revision, remote) = fetch_head(ctx, &token, &linked, &access)?;
+    let mut state = SyncState::load()?;
+    let env_id = linked.link.environment_id;
+    let last = state.environments.get(&env_id).cloned();
     let Some(remote) = remote else {
+        if let Some(l) = &last {
+            return Err(CliError::msg(format!(
+                "the server says nothing was ever pushed here, but this device saw revision {}; \
+                 the environment may have been recreated, or the server may be hiding its history",
+                l.revision
+            )));
+        }
         eprintln!(
             "Nothing has been pushed to {}/{} yet.",
             linked.link.project, linked.link.environment
@@ -417,12 +583,9 @@ pub fn pull(ctx: &Ctx, force: bool) -> Result<(), CliError> {
         return Ok(());
     };
 
-    let mut state = SyncState::load()?;
-    let env_id = linked.link.environment_id;
-    let last = state.environments.get(&env_id).cloned();
     if let Some(last) = &last
         && matches!(
-            ancestry(ctx, &token, &linked, &vault, &remote, last)?,
+            ancestry(ctx, &token, &linked, &access, &remote, last)?,
             Ancestry::Unproven
         )
         && !force
@@ -436,35 +599,22 @@ pub fn pull(ctx: &Ctx, force: bool) -> Result<(), CliError> {
     }
 
     let path = linked.env_file();
-    match std::fs::read(&path) {
-        Ok(local) if local == remote.document.source() => {}
-        Ok(local) => {
-            let unchanged = last
-                .as_ref()
-                .and_then(|l| l.file_fingerprint.as_deref())
-                .is_some_and(|fp| fp == file_fingerprint(&vault, &local));
-            if !unchanged && !force {
-                return Err(CliError::msg(format!(
-                    "{} has local changes that were never pushed; run `oqalis push` first, or `--force` to overwrite them",
-                    display_path(&linked)
-                )));
-            }
-            write_atomic(&path, remote.document.source())?;
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            write_atomic(&path, remote.document.source())?;
-        }
-        Err(e) => return Err(e.into()),
+    let vault = &access.me.vault;
+    if !force && !local_is_replaceable(&path, vault, last.as_ref(), remote.document.source())? {
+        return Err(CliError::msg(format!(
+            "{} has local changes that were never pushed; run `oqalis push` first, or `--force` to overwrite them",
+            display_path(&linked)
+        )));
     }
+    // Values set in the dashboard since the last push become a new snapshot.
+    let remote = updates::merge(ctx, &token, &linked, &mut access, head_revision, remote)?;
+    write_local(&path, remote.document.source())?;
     record(
         &mut state,
         env_id,
         remote.snapshot_id,
         remote.revision,
-        &vault,
+        &access.me.vault,
         remote.document.source(),
     )?;
     warn_duplicates(&remote.document);
@@ -476,6 +626,7 @@ pub fn pull(ctx: &Ctx, force: bool) -> Result<(), CliError> {
         display_path(&linked),
         summary(&remote.document)
     );
+    notice_waiting(ctx, &token, linked.link.workspace_id);
     Ok(())
 }
 
@@ -487,7 +638,9 @@ pub fn status(ctx: &Ctx) -> Result<(), CliError> {
     let head = ctx.api.head(&token, linked.link.environment_id)?;
     let state = SyncState::load()?;
     let last = state.environments.get(&linked.link.environment_id);
-    let vault = vault_key(ctx, linked.link.workspace_id).ok();
+    let vault = keys::user_id(ctx, &token)
+        .and_then(|me| keys::vault_key(ctx, &token, me))
+        .ok();
 
     println!(
         "linked:  {}/{}",

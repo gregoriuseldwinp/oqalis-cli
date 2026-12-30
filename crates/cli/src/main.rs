@@ -7,9 +7,11 @@ mod link;
 mod prompt;
 mod store;
 
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use oqalis_document::EntryType;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -18,7 +20,15 @@ use crate::error::CliError;
 use crate::store::{Config, Keychain, SecretStore, token_key};
 
 #[derive(Parser)]
-#[command(name = "oqalis", version, about = "End-to-end encrypted .env sync")]
+#[command(
+    name = "oqalis",
+    version,
+    about = "End-to-end encrypted .env sync",
+    after_help = "Environment (CI and servers, instead of the OS keychain):\n  \
+        OQALIS_TOKEN         access token created in the dashboard\n  \
+        OQALIS_RECOVERY_KEY  recovery key that unlocks the vault for this run\n  \
+        OQALIS_PINS          file from `oqalis keys export`: the member keys to trust"
+)]
 struct Cli {
     /// API base URL. Defaults to the one remembered at login, then the OQALIS beta.
     #[arg(long, env = "OQALIS_API_URL", global = true)]
@@ -49,6 +59,8 @@ enum Command {
     },
     /// Show the signed-in account and this device's state.
     Whoami,
+    /// List the workspaces this sign-in can use, with your role in each.
+    Workspaces,
     /// Link this directory to a project environment (writes .oqalis.json).
     Link {
         #[arg(long)]
@@ -82,10 +94,100 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         limit: u32,
     },
+    /// List the entries of the latest snapshot. Secrets are masked.
+    List {
+        /// Show secret values too.
+        #[arg(long)]
+        reveal: bool,
+        /// Only entries of this type.
+        #[arg(long = "type", value_enum)]
+        entry_type: Option<TypeArg>,
+    },
+    /// Print one value from the latest snapshot.
+    Get { name: String },
+    /// Compare the linked .env with the latest snapshot. Names only by default.
+    Diff {
+        /// Show the values that differ.
+        #[arg(long)]
+        reveal: bool,
+    },
+    /// Mark entries as secret (masked) or variable (shown).
+    ///
+    /// Without names: review every entry in the terminal, or print the current
+    /// types when scripted. A change is pushed as a new snapshot.
+    Classify {
+        /// Entry to mark as secret. Repeatable.
+        #[arg(long, value_name = "NAME")]
+        secret: Vec<String>,
+        /// Entry to mark as variable. Repeatable.
+        #[arg(long, value_name = "NAME")]
+        variable: Vec<String>,
+    },
+    /// Make an earlier revision the latest again, as a new snapshot.
+    Restore {
+        revision: i64,
+        /// Overwrite local changes that were never pushed, or remote changes this
+        /// device has not pulled.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Run a command with the latest snapshot in its environment; no file is written.
+    Run {
+        /// Also pass entries that change which code a program loads (PATH,
+        /// LD_PRELOAD, NODE_OPTIONS, ...). They are held back by default.
+        #[arg(long)]
+        allow_loader_vars: bool,
+        /// The command and its arguments, after `--`.
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<OsString>,
+    },
     /// Create, recover or inspect the vault key.
     Vault {
         #[command(subcommand)]
         command: VaultCommand,
+    },
+    /// Show key fingerprints; trust a member's key or deliver environment keys.
+    Keys {
+        #[command(subcommand)]
+        command: Option<KeysCommand>,
+    },
+    /// Values set in the dashboard without reading any (write-only updates).
+    Updates {
+        #[command(subcommand)]
+        command: Option<UpdatesCommand>,
+    },
+}
+
+#[derive(Subcommand)]
+enum KeysCommand {
+    /// Create your account's key pair if it has none (needs a fresh sign-in).
+    Init {
+        #[arg(long)]
+        email: Option<String>,
+    },
+    /// Accept a member's new key after comparing its fingerprint with them.
+    Trust { email: String },
+    /// Forget the keys this device trusted for a member (accepted by mistake).
+    Forget { email: String },
+    /// Print the keys this device trusts, as a pins file for OQALIS_PINS in CI.
+    Export,
+    /// Give environment keys you hold to members who were granted access.
+    Deliver {
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum UpdatesCommand {
+    /// Let the dashboard set values for the linked environment (needs a fresh sign-in).
+    Enable {
+        #[arg(long)]
+        email: Option<String>,
+        /// Replace the existing deposit key.
+        #[arg(long)]
+        rotate: bool,
     },
 }
 
@@ -98,8 +200,46 @@ enum VaultCommand {
     },
     /// Unlock the vault on this device with your recovery key.
     Recover,
+    /// Unlock the vault on this device from one that already has the key.
+    Link,
+    /// Hand the vault key to a device that is running `vault link`.
+    Approve,
     /// Show whether the vault exists and whether this device holds its key.
     Status,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum TypeArg {
+    Secret,
+    Variable,
+}
+
+/// Set on a CI runner or server: the access token created in the dashboard.
+pub const TOKEN_ENV: &str = "OQALIS_TOKEN";
+/// Set next to `OQALIS_TOKEN`: unlocks the vault for one run, without a keychain.
+pub const RECOVERY_KEY_ENV: &str = "OQALIS_RECOVERY_KEY";
+
+/// Credentials handed over in the environment instead of the OS keychain. They
+/// are used for the current command only and never stored.
+#[derive(Default)]
+pub struct EnvCredentials {
+    pub token: Option<Zeroizing<String>>,
+    pub recovery_key: Option<Zeroizing<String>>,
+}
+
+impl EnvCredentials {
+    fn from_env() -> Self {
+        let read = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(Zeroizing::new)
+                .filter(|v| !v.trim().is_empty())
+        };
+        Self {
+            token: read(TOKEN_ENV),
+            recovery_key: read(RECOVERY_KEY_ENV),
+        }
+    }
 }
 
 /// What every command works with.
@@ -107,22 +247,36 @@ pub struct Ctx {
     pub api: Api,
     pub config: Config,
     pub store: Box<dyn SecretStore>,
+    pub env: EnvCredentials,
 }
 
 impl Ctx {
-    /// The stored CLI token for the current API.
+    /// `OQALIS_TOKEN` if set, else the stored CLI token for the current API.
     pub fn token(&self) -> Result<Zeroizing<String>, CliError> {
+        if let Some(token) = &self.env.token {
+            return Ok(Zeroizing::new(token.trim().to_owned()));
+        }
         self.store
             .get(&token_key(self.api.base()))?
             .ok_or(CliError::NotSignedIn)
     }
 
+    /// The workspace of the current credential. An `OQALIS_TOKEN` is bound to
+    /// one workspace, which the server names; nothing remembered applies to it.
     pub fn workspace(&self) -> Result<Uuid, CliError> {
-        self.config.workspace_id.ok_or(CliError::NotSignedIn)
+        let Some(token) = &self.env.token else {
+            return self.config.workspace_id.ok_or(CliError::NotSignedIn);
+        };
+        match self.api.workspaces(token.trim())?.as_slice() {
+            [only] => Ok(only.id),
+            _ => Err(CliError::msg(format!(
+                "{TOKEN_ENV} is not an access token bound to one workspace"
+            ))),
+        }
     }
 }
 
-fn run(cli: Cli) -> Result<(), CliError> {
+fn run(cli: Cli) -> Result<ExitCode, CliError> {
     let config = Config::load()?;
     let raw = cli
         .api_url
@@ -135,9 +289,14 @@ fn run(cli: Cli) -> Result<(), CliError> {
         api: Api::new(base)?,
         config,
         store: Box::new(Keychain),
+        env: EnvCredentials::from_env(),
     };
 
     match cli.command {
+        Command::Run {
+            allow_loader_vars,
+            command,
+        } => return commands::run::run(&ctx, &command, allow_loader_vars),
         Command::Login {
             password,
             email,
@@ -145,6 +304,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
         } => commands::auth::login(&mut ctx, password, email, workspace),
         Command::Logout { forget_vault_key } => commands::auth::logout(&mut ctx, forget_vault_key),
         Command::Whoami => commands::auth::whoami(&ctx),
+        Command::Workspaces => commands::auth::workspaces(&ctx),
         Command::Link {
             project,
             environment,
@@ -155,17 +315,48 @@ fn run(cli: Cli) -> Result<(), CliError> {
         Command::Pull { force } => commands::sync::pull(&ctx, force),
         Command::Status => commands::sync::status(&ctx),
         Command::History { limit } => commands::sync::history(&ctx, limit),
+        Command::List { reveal, entry_type } => commands::entries::list(
+            &ctx,
+            reveal,
+            entry_type.map(|t| match t {
+                TypeArg::Secret => EntryType::Secret,
+                TypeArg::Variable => EntryType::Variable,
+            }),
+        ),
+        Command::Get { name } => commands::entries::get(&ctx, &name),
+        Command::Diff { reveal } => commands::entries::diff(&ctx, reveal),
+        Command::Classify { secret, variable } => {
+            commands::entries::classify(&ctx, &secret, &variable)
+        }
+        Command::Restore { revision, force } => commands::entries::restore(&ctx, revision, force),
         Command::Vault { command } => match command {
             VaultCommand::Init { email } => commands::vault::init(&mut ctx, email),
             VaultCommand::Recover => commands::vault::recover(&ctx),
+            VaultCommand::Link => commands::vault::link(&ctx),
+            VaultCommand::Approve => commands::vault::approve(&ctx),
             VaultCommand::Status => commands::vault::status(&ctx),
         },
+        Command::Keys { command } => match command {
+            None => commands::keys::show(&ctx),
+            Some(KeysCommand::Init { email }) => commands::keys::init(&ctx, email),
+            Some(KeysCommand::Trust { email }) => commands::keys::trust(&ctx, &email),
+            Some(KeysCommand::Forget { email }) => commands::keys::forget(&ctx, &email),
+            Some(KeysCommand::Export) => commands::keys::export(&ctx),
+            Some(KeysCommand::Deliver { yes }) => commands::keys::deliver(&ctx, yes),
+        },
+        Command::Updates { command } => match command {
+            None => commands::updates::status(&ctx),
+            Some(UpdatesCommand::Enable { email, rotate }) => {
+                commands::updates::enable(&ctx, email, rotate)
+            }
+        },
     }
+    .map(|()| ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
@@ -191,6 +382,7 @@ mod tests {
             api: Api::new(base.clone()).unwrap(),
             config: Config::default(),
             store: Box::new(store::memory::MemoryStore::default()),
+            env: EnvCredentials::default(),
         };
         assert!(matches!(ctx.token(), Err(CliError::NotSignedIn)));
         assert!(matches!(ctx.workspace(), Err(CliError::NotSignedIn)));
@@ -199,6 +391,67 @@ mod tests {
         assert!(matches!(ctx.token(), Err(CliError::NotSignedIn)));
         ctx.store.set(&token_key(&base), "oqc_mine").unwrap();
         assert_eq!(ctx.token().unwrap().as_str(), "oqc_mine");
+
+        // A token from the environment wins and never touches the store.
+        let ctx = Ctx {
+            env: EnvCredentials {
+                token: Some(Zeroizing::new(" oqc_env\n".to_owned())),
+                recovery_key: None,
+            },
+            ..ctx
+        };
+        assert_eq!(ctx.token().unwrap().as_str(), "oqc_env");
+    }
+
+    #[test]
+    fn run_takes_the_command_after_a_double_dash() {
+        assert!(Cli::try_parse_from(["oqalis", "run"]).is_err());
+        let cli = Cli::try_parse_from(["oqalis", "run", "--", "npm", "start", "--port=1"]).unwrap();
+        let Command::Run { command, .. } = cli.command else {
+            panic!("not run");
+        };
+        assert_eq!(command, ["npm", "start", "--port=1"]);
+    }
+
+    #[test]
+    fn classify_names_are_repeatable() {
+        let cli = Cli::try_parse_from([
+            "oqalis",
+            "classify",
+            "--variable",
+            "PORT",
+            "--variable",
+            "LOG_LEVEL",
+            "--secret",
+            "API_KEY",
+        ])
+        .unwrap();
+        let Command::Classify { secret, variable } = cli.command else {
+            panic!("not classify");
+        };
+        assert_eq!(variable, ["PORT", "LOG_LEVEL"]);
+        assert_eq!(secret, ["API_KEY"]);
+    }
+
+    #[test]
+    fn keys_and_updates_work_without_a_subcommand() {
+        let cli = Cli::try_parse_from(["oqalis", "keys"]).unwrap();
+        assert!(matches!(cli.command, Command::Keys { command: None }));
+        let cli = Cli::try_parse_from(["oqalis", "keys", "deliver", "--yes"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Keys {
+                command: Some(KeysCommand::Deliver { yes: true })
+            }
+        ));
+        let cli = Cli::try_parse_from(["oqalis", "updates", "enable", "--rotate"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Updates {
+                command: Some(UpdatesCommand::Enable { rotate: true, .. })
+            }
+        ));
+        assert!(Cli::try_parse_from(["oqalis", "vault", "approve"]).is_ok());
     }
 
     #[test]

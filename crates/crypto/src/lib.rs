@@ -1,29 +1,45 @@
-//! Client-side cryptography for OQALIS crypto v1.
+//! Client-side cryptography for OQALIS crypto v2 (`protocol/crypto-v2.md`).
 //!
 //! - Each snapshot is encrypted with a fresh random 256-bit DEK and 96-bit nonce
 //!   (AES-256-GCM, 128-bit tag). The associated data binds the ciphertext to its
-//!   workspace, project, environment, snapshot and parent.
-//! - The DEK is wrapped under the vault key with AES-256-KW (RFC 3394).
-//! - The vault key is random, never derived from a password, and is wrapped under
-//!   the user's offline recovery key for the server-held vault envelope.
+//!   workspace, project, environment, key version, snapshot and parent.
+//! - The DEK is wrapped under the environment key with AES-256-KW (RFC 3394).
+//! - An environment key reaches a user as a grant: HPKE (RFC 9180) in auth mode
+//!   from the granter's X25519 key to the grantee's.
+//! - The user's X25519 private key is wrapped under the user's vault key, which
+//!   is random, never derived from a password, and wrapped under the offline
+//!   recovery key for the server-held vault envelope.
+//! - Write-only updates use HPKE in auth mode from the depositor's key pair;
+//!   vault links use base mode.
 //!
 //! Primitives come from aws-lc-rs. Key material lives in zeroizing buffers.
 //!
-//! Status: implements the *proposed* protocol v1 (`protocol/envelope-v1.md`),
-//! pending independent cryptographic review. Do not use with production secrets
+//! Status: implements protocol v2, pending independent cryptographic review. Do not use with production secrets
 //! until that review is done.
 
+mod deposit;
+mod environment;
 mod fingerprint;
+mod hpke;
 mod keys;
 mod kw;
+mod link;
 mod snapshot;
 mod vault;
 
 #[cfg(test)]
 mod vectors;
 
+pub use deposit::{
+    UpdateError, UpdateSender, create_deposit_key, deposit_fingerprint, open_update, seal_update,
+};
+pub use environment::{
+    EnvironmentKey, GrantContext, GrantError, KeyPairError, PublicKey, UserKeyPair, open_grant,
+    seal_grant,
+};
 pub use fingerprint::file_fingerprint;
 pub use keys::{KEY_LEN, RecoveryKey, RecoveryKeyError, VaultKey};
+pub use link::{LinkError, LinkRequest, LinkSealError, link_nonce, seal_link};
 pub use snapshot::{
     Location, OpenError, Opened, PAYLOAD_SCHEMA_VERSION, SealError, SnapshotContext, open_snapshot,
     open_snapshot_by_id, seal_snapshot,

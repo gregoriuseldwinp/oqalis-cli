@@ -15,6 +15,7 @@ mod document;
 pub mod dotenv;
 pub mod edit;
 mod strict_json;
+mod update;
 
 pub use classify::{EntryType, suggest_type};
 pub use document::{
@@ -22,3 +23,4 @@ pub use document::{
 };
 pub use dotenv::{ParseError, ParseErrorCode};
 pub use edit::{Edit, EditError};
+pub use update::{UpdateEntry, UpdateError, parse_update};

@@ -4,11 +4,24 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use crate::Ctx;
 use crate::api::{DevicePoll, IssuedToken, Session, Workspace};
 use crate::error::CliError;
 use crate::prompt;
 use crate::store::{token_key, vault_key_key};
+use crate::{Ctx, TOKEN_ENV};
+
+/// `login` and `logout` manage the token in the keychain. With a token in the
+/// environment they would act on a different credential than every other
+/// command uses, so they refuse.
+fn refuse_env_token(ctx: &Ctx, command: &str) -> Result<(), CliError> {
+    if ctx.env.token.is_some() {
+        return Err(CliError::msg(format!(
+            "{TOKEN_ENV} is set, so `oqalis {command}` has nothing to manage; \
+             unset it to use this device's own sign-in, or revoke that token in the dashboard"
+        )));
+    }
+    Ok(())
+}
 
 /// Device name shown when approving: `cli-<hostname>`, reduced to the server's
 /// label charset (letters, digits, `.`, `_`, `-`; at most 64 characters).
@@ -118,6 +131,7 @@ pub fn login(
     email: Option<String>,
     workspace: Option<Uuid>,
 ) -> Result<(), CliError> {
+    refuse_env_token(ctx, "login")?;
     let issued = if password {
         let email = match email.or_else(|| ctx.config.email.clone()) {
             Some(e) => e,
@@ -137,6 +151,7 @@ pub fn login(
     let token = ctx.token()?;
     let me = ctx.api.me(&token)?;
     ctx.config.email = Some(me.email.clone());
+    ctx.config.user_id = Some(me.id);
     ctx.config.save()?;
     eprintln!(
         "Signed in as {} on {}. This device's token expires {}.",
@@ -186,6 +201,8 @@ fn store_token(ctx: &mut Ctx, issued: IssuedToken) -> Result<(), CliError> {
     ctx.store.set(&key, &issued.token)?;
     ctx.config.api_url = Some(ctx.api.base().as_str().trim_end_matches('/').to_owned());
     ctx.config.workspace_id = Some(issued.workspace_id);
+    // Set again from the account behind the new token, right after this.
+    ctx.config.user_id = None;
     ctx.config.token_id = Some(issued.id);
     ctx.config.token_expires_at = Some(issued.expires_at);
     ctx.config.save()?;
@@ -193,6 +210,7 @@ fn store_token(ctx: &mut Ctx, issued: IssuedToken) -> Result<(), CliError> {
 }
 
 pub fn logout(ctx: &mut Ctx, forget_vault_key: bool) -> Result<(), CliError> {
+    refuse_env_token(ctx, "logout")?;
     let key = token_key(ctx.api.base());
     match (ctx.store.get(&key)?, ctx.config.token_id) {
         (Some(token), Some(id)) => match ctx.api.revoke_cli_token(&token, id) {
@@ -205,8 +223,8 @@ pub fn logout(ctx: &mut Ctx, forget_vault_key: bool) -> Result<(), CliError> {
         _ => eprintln!("No token stored on this device."),
     }
     ctx.store.delete(&key)?;
-    if forget_vault_key && let Some(ws) = ctx.config.workspace_id {
-        ctx.store.delete(&vault_key_key(ctx.api.base(), ws))?;
+    if forget_vault_key && let Some(user) = ctx.config.user_id {
+        ctx.store.delete(&vault_key_key(ctx.api.base(), user))?;
         eprintln!("Removed the vault key from this device. Only your recovery key can restore it.");
     }
     ctx.config.token_id = None;
@@ -219,15 +237,22 @@ pub fn whoami(ctx: &Ctx) -> Result<(), CliError> {
     let token = ctx.token()?;
     let me = ctx.api.me(&token)?;
     let ws = ctx.workspace()?;
-    let has_key = ctx.store.get(&vault_key_key(ctx.api.base(), ws))?.is_some();
+    let has_key = ctx
+        .store
+        .get(&vault_key_key(ctx.api.base(), me.id))?
+        .is_some();
     println!("email:      {}", me.email);
     println!("api:        {}", ctx.api.base());
     println!("workspace:  {ws}");
     println!("credential: {}", me.credential);
-    println!(
-        "token:      expires {}",
-        ctx.config.token_expires_at.as_deref().unwrap_or("unknown")
-    );
+    if ctx.env.token.is_some() {
+        println!("token:      from {TOKEN_ENV}");
+    } else {
+        println!(
+            "token:      expires {}",
+            ctx.config.token_expires_at.as_deref().unwrap_or("unknown")
+        );
+    }
     println!(
         "2fa:        {}",
         if me.mfa_enabled {
@@ -238,12 +263,47 @@ pub fn whoami(ctx: &Ctx) -> Result<(), CliError> {
     );
     println!(
         "vault key:  {}",
-        if has_key {
+        if ctx.env.recovery_key.is_some() {
+            "unlocked per command with OQALIS_RECOVERY_KEY"
+        } else if has_key {
             "on this device"
         } else {
-            "not on this device (run `oqalis vault recover`)"
+            "not on this device (run `oqalis vault recover` or `oqalis vault link`)"
         }
     );
+    Ok(())
+}
+
+/// `oqalis workspaces`: the workspaces this credential can use.
+pub fn workspaces(ctx: &Ctx) -> Result<(), CliError> {
+    let token = ctx.token()?;
+    let list = ctx.api.workspaces(&token)?;
+    let current = ctx.workspace().ok();
+    let width = list.iter().map(|w| w.name.len()).max().unwrap_or(0).max(4);
+    println!(
+        "  {:<width$}  {:<8}  {:<6}  {:<36}  modules",
+        "name", "kind", "role", "id"
+    );
+    for w in &list {
+        println!(
+            "{} {:<width$}  {:<8}  {:<6}  {:<36}  {}",
+            if Some(w.id) == current { "*" } else { " " },
+            w.name,
+            w.kind,
+            w.role,
+            w.id,
+            if w.modules.is_empty() {
+                "-".to_owned()
+            } else {
+                w.modules.join(", ")
+            }
+        );
+    }
+    if ctx.env.token.is_none() && list.len() > 1 {
+        eprintln!(
+            "(* = this device's workspace; `oqalis login --password --workspace <id>` signs in to another)"
+        );
+    }
     Ok(())
 }
 
@@ -257,6 +317,8 @@ mod tests {
             kind: kind.to_owned(),
             name: "w".to_owned(),
             plan: "beta".to_owned(),
+            role: "owner".to_owned(),
+            modules: Vec::new(),
         }
     }
 

@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use oqalis_protocol::VaultEnvelopeWire;
+use oqalis_protocol::{
+    DepositKeyWire, EnvironmentKeyGrantWire, PendingUpdateWire, UserKeyWire, VaultEnvelopeWire,
+};
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::{Method, StatusCode, Url, redirect, tls};
 use serde::de::DeserializeOwned;
@@ -57,14 +59,34 @@ impl ApiError {
     }
 }
 
+/// Largest response body read. The biggest legitimate one is a snapshot
+/// (256 KiB of plaintext, base64url) with its metadata.
+const MAX_RESPONSE_LEN: u64 = 2 * 1024 * 1024;
+
+/// Server text that is only ever shown: control characters are replaced, so a
+/// response cannot send escape sequences to the terminal.
+fn shown<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    String::deserialize(d).map(|s| crate::prompt::printable(&s))
+}
+
+fn shown_opt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(d).map(|s| s.map(|s| crate::prompt::printable(&s)))
+}
+
+fn shown_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Vec::<String>::deserialize(d).map(|v| v.iter().map(|s| crate::prompt::printable(s)).collect())
+}
+
 #[derive(Deserialize)]
 struct ErrorEnvelope {
     error: ErrorBody,
+    #[serde(default, deserialize_with = "shown_opt")]
     request_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct ErrorBody {
+    #[serde(deserialize_with = "shown")]
     code: String,
 }
 
@@ -105,15 +127,17 @@ pub struct Api {
 
 #[derive(Deserialize)]
 pub struct SessionStep {
-    pub session_token: Option<String>,
-    pub challenge_token: Option<String>,
+    pub session_token: Option<Zeroizing<String>>,
+    pub challenge_token: Option<Zeroizing<String>>,
     pub next_step: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct DeviceStarted {
-    pub device_code: String,
+    pub device_code: Zeroizing<String>,
+    #[serde(deserialize_with = "shown")]
     pub user_code: String,
+    #[serde(deserialize_with = "shown")]
     pub verification_uri: String,
     pub expires_in: u64,
     pub interval: u64,
@@ -121,16 +145,19 @@ pub struct DeviceStarted {
 
 #[derive(Deserialize)]
 pub struct IssuedToken {
-    pub token: String,
+    pub token: Zeroizing<String>,
     pub id: Uuid,
     pub workspace_id: Uuid,
+    #[serde(deserialize_with = "shown")]
     pub expires_at: String,
 }
 
 #[derive(Deserialize)]
 pub struct Me {
     pub id: Uuid,
+    #[serde(deserialize_with = "shown")]
     pub email: String,
+    #[serde(deserialize_with = "shown")]
     pub credential: String,
     pub mfa_enabled: bool,
 }
@@ -138,9 +165,17 @@ pub struct Me {
 #[derive(Deserialize)]
 pub struct Workspace {
     pub id: Uuid,
+    #[serde(deserialize_with = "shown")]
     pub kind: String,
+    #[serde(deserialize_with = "shown")]
     pub name: String,
+    #[serde(deserialize_with = "shown")]
     pub plan: String,
+    /// The caller's role: owner, admin, member or viewer.
+    #[serde(deserialize_with = "shown")]
+    pub role: String,
+    #[serde(deserialize_with = "shown_list")]
+    pub modules: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -154,8 +189,127 @@ pub struct VaultEnvelopeJson {
 }
 
 #[derive(Deserialize)]
+pub struct UserKeyJson {
+    pub key: UserKeyWire,
+}
+
+#[derive(Deserialize)]
+struct UserKeys {
+    keys: Vec<UserKeyJson>,
+}
+
+/// One version of a member's public key, as the server claims it. Clients pin
+/// these on first use and never trust a changed one silently.
+#[derive(Deserialize)]
+pub struct MemberKey {
+    pub user_id: Uuid,
+    pub version: i32,
+    pub public_key: String,
+}
+
+#[derive(Deserialize)]
+struct MemberKeys {
+    keys: Vec<MemberKey>,
+}
+
+#[derive(Deserialize)]
+pub struct Member {
+    pub user_id: Uuid,
+    #[serde(deserialize_with = "shown")]
+    pub email: String,
+    #[serde(deserialize_with = "shown")]
+    pub role: String,
+    /// Environments a member or viewer may use; owners and admins reach all.
+    pub environment_ids: Vec<Uuid>,
+}
+
+#[derive(Deserialize)]
+struct Members {
+    members: Vec<Member>,
+}
+
+/// A grant of one environment-key version to the caller.
+#[derive(Deserialize)]
+pub struct GrantJson {
+    pub key_version: i32,
+    pub user_key_version: i32,
+    pub granter_id: Uuid,
+    pub granter_key_version: i32,
+    pub enc: String,
+    pub sealed_key: String,
+}
+
+#[derive(Deserialize)]
+pub struct EnvironmentKeys {
+    /// 0 until the first version exists.
+    pub key_version: i32,
+    /// Someone lost access: a new version is needed before the next push.
+    pub rotation_due: bool,
+    pub grants: Vec<GrantJson>,
+}
+
+/// Someone reaches an environment but lacks its current key, which the caller holds.
+#[derive(Deserialize)]
+pub struct KeyRequest {
+    pub environment_id: Uuid,
+    pub key_version: i32,
+    pub user_id: Uuid,
+    pub user_key_version: i32,
+}
+
+#[derive(Deserialize)]
+struct KeyRequests {
+    requests: Vec<KeyRequest>,
+}
+
+#[derive(Deserialize)]
+pub struct DepositKeyJson {
+    pub key: DepositKeyWire,
+}
+
+#[derive(Deserialize)]
+pub struct PendingUpdateJson {
+    pub id: Uuid,
+    /// Who submitted it, as the server recorded it. The client binds the
+    /// sender through the update's authentication, not through this field.
+    pub created_by: Uuid,
+    #[serde(deserialize_with = "shown")]
+    pub created_at: String,
+    pub update: PendingUpdateWire,
+}
+
+#[derive(Deserialize)]
+struct PendingUpdates {
+    updates: Vec<PendingUpdateJson>,
+}
+
+/// A vault link as both devices see it; fields appear as the steps complete.
+#[derive(Deserialize)]
+pub struct VaultLink {
+    pub id: Uuid,
+    #[serde(deserialize_with = "shown")]
+    pub client_name: String,
+    #[serde(deserialize_with = "shown")]
+    pub state: String,
+    #[serde(deserialize_with = "shown")]
+    pub created_at: String,
+    pub commitment: String,
+    pub approver_nonce: Option<String>,
+    pub public_key: Option<String>,
+    pub vault_version: Option<i32>,
+    pub enc: Option<String>,
+    pub sealed_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VaultLinks {
+    links: Vec<VaultLink>,
+}
+
+#[derive(Deserialize)]
 pub struct Project {
     pub id: Uuid,
+    #[serde(deserialize_with = "shown")]
     pub name: String,
 }
 
@@ -167,6 +321,7 @@ struct Projects {
 #[derive(Deserialize)]
 pub struct Environment {
     pub id: Uuid,
+    #[serde(deserialize_with = "shown")]
     pub name: String,
 }
 
@@ -196,6 +351,7 @@ pub struct SnapshotMeta {
     pub revision: i64,
     pub ciphertext_len: i64,
     pub actor_id: Uuid,
+    #[serde(deserialize_with = "shown")]
     pub created_at: String,
 }
 
@@ -259,14 +415,13 @@ impl Api {
                 .headers()
                 .get("location")
                 .and_then(|v| v.to_str().ok())
-                .unwrap_or("another location")
-                .to_owned();
-            return Err(ApiError::Moved(to));
+                .unwrap_or("another location");
+            return Err(ApiError::Moved(crate::prompt::printable(to)));
         }
         if status.is_success() {
             return Ok(res);
         }
-        Err(match res.json::<ErrorEnvelope>() {
+        Err(match Self::read::<ErrorEnvelope>(res) {
             Ok(e) => ApiError::Server {
                 status: status.as_u16(),
                 code: e.error.code,
@@ -284,8 +439,22 @@ impl Api {
         })
     }
 
+    /// Reads a JSON body of at most [`MAX_RESPONSE_LEN`] bytes.
+    fn read<T: DeserializeOwned>(res: Response) -> Result<T, ApiError> {
+        use std::io::Read;
+        // Responses carry tokens and wrapped keys, so the raw body is wiped too.
+        let mut body = Zeroizing::new(Vec::new());
+        res.take(MAX_RESPONSE_LEN + 1)
+            .read_to_end(&mut body)
+            .map_err(|_| ApiError::Protocol)?;
+        if body.len() as u64 > MAX_RESPONSE_LEN {
+            return Err(ApiError::Protocol);
+        }
+        serde_json::from_slice(&body).map_err(|_| ApiError::Protocol)
+    }
+
     fn json<T: DeserializeOwned>(req: RequestBuilder) -> Result<T, ApiError> {
-        Self::send(req)?.json().map_err(|_| ApiError::Protocol)
+        Self::read(Self::send(req)?)
     }
 
     // ------------------------------------------------------------- sign-in
@@ -388,38 +557,217 @@ impl Api {
 
     // ------------------------------------------------------------- vault
 
-    /// `None` when the workspace has no vault envelope yet.
-    pub fn vault_envelope(
-        &self,
-        token: &str,
-        workspace_id: Uuid,
-    ) -> Result<Option<VaultEnvelopeWire>, ApiError> {
-        let req = self.request(
-            Method::GET,
-            &format!("/v1/workspaces/{workspace_id}/vault-envelope"),
-            Some(token),
-        );
-        match Self::json::<VaultEnvelopeJson>(req) {
-            Ok(v) => Ok(Some(v.envelope)),
-            Err(e) if e.status() == Some(StatusCode::NOT_FOUND.as_u16()) => Ok(None),
-            Err(e) => Err(e),
-        }
+    /// `None` when the account has no vault envelope yet.
+    pub fn vault_envelope(&self, token: &str) -> Result<Option<VaultEnvelopeWire>, ApiError> {
+        let req = self.request(Method::GET, "/v1/me/vault-envelope", Some(token));
+        Self::optional::<VaultEnvelopeJson>(req).map(|v| v.map(|v| v.envelope))
     }
 
     /// Creates the first vault envelope. Requires an interactive session.
     pub fn create_vault_envelope(
         &self,
         session: &str,
-        workspace_id: Uuid,
         envelope: &VaultEnvelopeWire,
     ) -> Result<(), ApiError> {
         let req = self
-            .request(
-                Method::PUT,
-                &format!("/v1/workspaces/{workspace_id}/vault-envelope"),
-                Some(session),
-            )
+            .request(Method::PUT, "/v1/me/vault-envelope", Some(session))
             .json(&serde_json::json!({ "expected_version": null, "envelope": envelope }));
+        Self::send(req).map(drop)
+    }
+
+    fn optional<T: DeserializeOwned>(req: RequestBuilder) -> Result<Option<T>, ApiError> {
+        match Self::json(req) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.status() == Some(StatusCode::NOT_FOUND.as_u16()) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    // ------------------------------------------------------------- vault links
+
+    pub fn create_vault_link(
+        &self,
+        token: &str,
+        id: Uuid,
+        client_name: &str,
+        commitment: &str,
+    ) -> Result<VaultLink, ApiError> {
+        Self::json(
+            self.request(Method::POST, "/v1/me/vault-links", Some(token))
+                .json(&serde_json::json!({
+                    "id": id,
+                    "client_name": client_name,
+                    "commitment": commitment,
+                })),
+        )
+    }
+
+    pub fn vault_links(&self, token: &str) -> Result<Vec<VaultLink>, ApiError> {
+        Self::json::<VaultLinks>(self.request(Method::GET, "/v1/me/vault-links", Some(token)))
+            .map(|l| l.links)
+    }
+
+    pub fn vault_link(&self, token: &str, id: Uuid) -> Result<VaultLink, ApiError> {
+        Self::json(self.request(Method::GET, &format!("/v1/vault-links/{id}"), Some(token)))
+    }
+
+    /// One step of a link: `nonce`, `reveal` or `seal`.
+    pub fn vault_link_step(
+        &self,
+        token: &str,
+        id: Uuid,
+        step: &str,
+        body: &serde_json::Value,
+    ) -> Result<VaultLink, ApiError> {
+        let path = format!("/v1/vault-links/{id}/{step}");
+        Self::json(self.request(Method::POST, &path, Some(token)).json(body))
+    }
+
+    pub fn delete_vault_link(&self, token: &str, id: Uuid) -> Result<(), ApiError> {
+        Self::send(self.request(
+            Method::DELETE,
+            &format!("/v1/vault-links/{id}"),
+            Some(token),
+        ))
+        .map(drop)
+    }
+
+    // ------------------------------------------------------------- keys
+
+    /// The caller's key versions, private keys still wrapped under the vault key.
+    pub fn user_keys(&self, token: &str) -> Result<Vec<UserKeyWire>, ApiError> {
+        Self::json::<UserKeys>(self.request(Method::GET, "/v1/me/keys", Some(token)))
+            .map(|k| k.keys.into_iter().map(|k| k.key).collect())
+    }
+
+    /// Creates or rotates the caller's key pair. Requires an interactive session.
+    pub fn put_user_key(
+        &self,
+        session: &str,
+        expected_version: Option<i32>,
+        key: &UserKeyWire,
+    ) -> Result<(), ApiError> {
+        let req = self
+            .request(Method::PUT, "/v1/me/keys", Some(session))
+            .json(&serde_json::json!({ "expected_version": expected_version, "key": key }));
+        Self::send(req).map(drop)
+    }
+
+    pub fn member_keys(&self, token: &str, workspace_id: Uuid) -> Result<Vec<MemberKey>, ApiError> {
+        let path = format!("/v1/workspaces/{workspace_id}/member-keys");
+        Self::json::<MemberKeys>(self.request(Method::GET, &path, Some(token))).map(|k| k.keys)
+    }
+
+    pub fn members(&self, token: &str, workspace_id: Uuid) -> Result<Vec<Member>, ApiError> {
+        let path = format!("/v1/workspaces/{workspace_id}/members");
+        Self::json::<Members>(self.request(Method::GET, &path, Some(token))).map(|m| m.members)
+    }
+
+    pub fn environment_keys(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+    ) -> Result<EnvironmentKeys, ApiError> {
+        let path = format!("/v1/environments/{environment_id}/keys");
+        Self::json(self.request(Method::GET, &path, Some(token)))
+    }
+
+    /// Creates key version `version` (current + 1) with a grant for everyone
+    /// who reaches the environment.
+    pub fn create_environment_key(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        version: i32,
+        grants: &[EnvironmentKeyGrantWire],
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/environments/{environment_id}/keys");
+        let req = self
+            .request(Method::POST, &path, Some(token))
+            .json(&serde_json::json!({ "version": version, "grants": grants }));
+        Self::send(req).map(drop)
+    }
+
+    /// Gives an existing key version to members who reach the environment.
+    pub fn deliver_grants(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        version: i32,
+        grants: &[EnvironmentKeyGrantWire],
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/environments/{environment_id}/keys/{version}/grants");
+        let req = self
+            .request(Method::POST, &path, Some(token))
+            .json(&serde_json::json!({ "grants": grants }));
+        Self::send(req).map(drop)
+    }
+
+    pub fn key_requests(
+        &self,
+        token: &str,
+        workspace_id: Uuid,
+    ) -> Result<Vec<KeyRequest>, ApiError> {
+        let path = format!("/v1/workspaces/{workspace_id}/key-requests");
+        Self::json::<KeyRequests>(self.request(Method::GET, &path, Some(token))).map(|r| r.requests)
+    }
+
+    // ------------------------------------------------------------- write-only updates
+
+    /// The environment's deposit key: the current one, or an older `version` to
+    /// open updates sealed to it. `None` when there is no such key.
+    pub fn deposit_key(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        version: Option<i32>,
+    ) -> Result<Option<DepositKeyWire>, ApiError> {
+        let mut url = self.url(&format!("/v1/environments/{environment_id}/deposit-key"));
+        if let Some(v) = version {
+            url.query_pairs_mut().append_pair("version", &v.to_string());
+        }
+        Self::optional::<DepositKeyJson>(self.http.get(url).bearer_auth(token))
+            .map(|k| k.map(|k| k.key))
+    }
+
+    /// Creates or rotates the deposit key. Requires an interactive session.
+    pub fn put_deposit_key(
+        &self,
+        session: &str,
+        environment_id: Uuid,
+        expected_version: Option<i32>,
+        key: &DepositKeyWire,
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/environments/{environment_id}/deposit-key");
+        let req = self
+            .request(Method::PUT, &path, Some(session))
+            .json(&serde_json::json!({ "expected_version": expected_version, "key": key }));
+        Self::send(req).map(drop)
+    }
+
+    /// Updates waiting to be merged, oldest first.
+    pub fn pending_updates(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+    ) -> Result<Vec<PendingUpdateJson>, ApiError> {
+        let path = format!("/v1/environments/{environment_id}/pending-updates");
+        Self::json::<PendingUpdates>(self.request(Method::GET, &path, Some(token)))
+            .map(|u| u.updates)
+    }
+
+    /// Records that these updates were merged into `snapshot_id`.
+    pub fn mark_updates_applied(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        snapshot_id: Uuid,
+        update_ids: &[Uuid],
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/environments/{environment_id}/pending-updates/applied");
+        let req = self
+            .request(Method::POST, &path, Some(token))
+            .json(&serde_json::json!({ "snapshot_id": snapshot_id, "update_ids": update_ids }));
         Self::send(req).map(drop)
     }
 }
@@ -498,6 +846,25 @@ impl Api {
         Self::json::<SnapshotList>(req).map(|l| l.snapshots)
     }
 
+    /// Metadata of the snapshot with exactly this revision; `None` when it does
+    /// not exist (never pushed, or pruned).
+    pub fn snapshot_at_revision(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        revision: i64,
+    ) -> Result<Option<SnapshotMeta>, ApiError> {
+        let mut url = self.url(&format!("/v1/environments/{environment_id}/snapshots"));
+        url.query_pairs_mut()
+            .append_pair("limit", "1")
+            .append_pair("before_revision", &revision.saturating_add(1).to_string());
+        let req = self.http.get(url).bearer_auth(token);
+        Ok(Self::json::<SnapshotList>(req)?
+            .snapshots
+            .into_iter()
+            .find(|s| s.revision == revision))
+    }
+
     /// Compare-and-swap push. Retried on network failure with the *same* bytes
     /// and idempotency key, so a retry can never create a second snapshot.
     pub fn push(
@@ -542,11 +909,8 @@ pub struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    pub fn new(api: &'a Api, token: String) -> Self {
-        Self {
-            api,
-            token: Zeroizing::new(token),
-        }
+    pub fn new(api: &'a Api, token: Zeroizing<String>) -> Self {
+        Self { api, token }
     }
 
     pub fn token(&self) -> &str {
@@ -580,6 +944,18 @@ mod tests {
         assert!(parse_api_url("https://user:pw@api.oqalis.my.id", false).is_err());
         assert!(parse_api_url("https://api.oqalis.my.id/?x=1", false).is_err());
         assert!(parse_api_url("ftp://api.oqalis.my.id", false).is_err());
+    }
+
+    #[test]
+    fn server_text_is_made_printable() {
+        let m: Member = serde_json::from_str(
+            r#"{"user_id":"00000000-0000-4000-8000-000000000001","email":"a@b.c\u001b[2Kx","role":"owner","environment_ids":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.email, "a@b.c?[2Kx");
+        let e: ErrorEnvelope =
+            serde_json::from_str(r#"{"error":{"code":"bad\rcode"},"request_id":null}"#).unwrap();
+        assert_eq!(e.error.code, "bad?code");
     }
 
     #[test]

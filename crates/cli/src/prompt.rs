@@ -39,7 +39,28 @@ pub fn confirm(question: &str) -> io::Result<bool> {
     Ok(matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"))
 }
 
+/// Text from the server or from a repository, made safe to print: control
+/// characters (escape sequences, carriage returns) become `?`, so it cannot
+/// redraw the terminal, for example over a fingerprint.
+pub fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
 /// Whether we can show something only a human should see (the recovery key).
 pub fn interactive() -> bool {
     io::stdin().is_terminal() && io::stderr().is_terminal()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_characters_are_replaced() {
+        assert_eq!(printable("a@b.c"), "a@b.c");
+        assert_eq!(printable("evil\u{1b}[2K\rfake"), "evil?[2K?fake");
+        assert_eq!(printable("héllo wörld"), "héllo wörld");
+    }
 }

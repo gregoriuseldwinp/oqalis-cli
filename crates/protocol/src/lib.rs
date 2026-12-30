@@ -11,14 +11,26 @@
 //! outer `payload_schema_version` is one it allows. Clients match that outer
 //! value against the inner `schema_version` after authenticated decryption.
 //!
-//! Status: proposed protocol v1 / payload schema v1 (PRD v0.2 baseline),
+//! Status: crypto v2 (docs/protocol/crypto-v2.md) / payload schema v1,
 //! pending independent cryptographic review.
 
 mod b64;
+mod deposit;
+mod grant;
+mod link;
 mod snapshot;
 mod vault;
 
 pub use b64::{decode_b64url, encode_b64url};
+pub use deposit::{
+    DEPOSIT_ALGORITHM, DepositKey, DepositKeyWire, MAX_UPDATE_PLAINTEXT_LEN, PendingUpdate,
+    PendingUpdateWire, UPDATE_ALGORITHM, UpdateContext, X25519_KEY_LEN, pending_update_info,
+};
+pub use grant::{
+    EnvironmentKeyGrant, EnvironmentKeyGrantWire, GRANT_ALGORITHM, GRANT_SEALED_LEN,
+    USER_KEY_ALGORITHM, UserKey, UserKeyWire, grant_info, key_fingerprint,
+};
+pub use link::{LINK_NONCE_LEN, LINK_SEALED_LEN, link_commitment, link_info, link_sas};
 pub use snapshot::{
     MAX_CIPHERTEXT_AND_TAG_LEN, MAX_PLAINTEXT_LEN, SNAPSHOT_ALGORITHM, SnapshotEnvelope,
     SnapshotEnvelopeWire, snapshot_aad,
@@ -26,7 +38,7 @@ pub use snapshot::{
 pub use vault::{VAULT_ALGORITHM, VaultEnvelope, VaultEnvelopeWire};
 
 /// The only protocol version this build understands. Unknown versions are rejected.
-pub const CRYPTO_VERSION: u32 = 1;
+pub const CRYPTO_VERSION: u32 = 2;
 /// Allowlisted structured-document schema versions. Evolves independently of
 /// [`CRYPTO_VERSION`].
 pub const SUPPORTED_PAYLOAD_SCHEMA_VERSIONS: &[u32] = &[1];

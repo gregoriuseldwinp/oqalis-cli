@@ -6,7 +6,7 @@ use oqalis_protocol::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{KEY_LEN, RngUnavailable, VaultKey, kw, random};
+use crate::{EnvironmentKey, KEY_LEN, RngUnavailable, kw, random};
 
 /// The structured document schema this client writes (`payload-document-v1.md`).
 pub const PAYLOAD_SCHEMA_VERSION: u32 = 1;
@@ -44,8 +44,8 @@ pub enum OpenError {
     /// The envelope is not the snapshot that was requested.
     #[error("the server returned a different snapshot than requested")]
     Context,
-    /// Wrong vault key, or the wrapped DEK was tampered with.
-    #[error("the vault key does not open this snapshot")]
+    /// Wrong environment key or key version, or the wrapped DEK was tampered with.
+    #[error("the environment key does not open this snapshot")]
     Unwrap,
     /// Ciphertext, nonce, tag or bound context was modified.
     #[error("the snapshot failed authentication")]
@@ -93,19 +93,19 @@ impl std::fmt::Debug for Opened {
 
 /// Encrypts a serialized payload document with a fresh DEK and nonce.
 pub fn seal_snapshot(
-    vault_key: &VaultKey,
+    key: &EnvironmentKey,
     ctx: &SnapshotContext,
     plaintext: &[u8],
 ) -> Result<SnapshotEnvelope, SealError> {
     let dek = random::<KEY_LEN>()?;
     let nonce = random::<NONCE_LEN>()?;
-    seal_with(vault_key, ctx, plaintext, &dek, &nonce)
+    seal_with(key, ctx, plaintext, &dek, &nonce)
 }
 
 /// Deterministic core of [`seal_snapshot`]. Only the vector tests pass fixed
 /// inputs; production callers always go through fresh random values.
 pub(crate) fn seal_with(
-    vault_key: &VaultKey,
+    key: &EnvironmentKey,
     ctx: &SnapshotContext,
     plaintext: &[u8],
     dek: &[u8; KEY_LEN],
@@ -124,25 +124,27 @@ pub(crate) fn seal_with(
     let aad = snapshot_aad(
         CRYPTO_VERSION,
         PAYLOAD_SCHEMA_VERSION,
+        key.version(),
         ctx.workspace_id,
         ctx.project_id,
         ctx.environment_id,
         ctx.snapshot_id,
         ctx.parent_id,
     );
-    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, dek).map_err(|_| SealError::Crypto)?);
+    let aead = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, dek).map_err(|_| SealError::Crypto)?);
     let mut ciphertext = plaintext.to_vec();
-    key.seal_in_place_append_tag(
+    aead.seal_in_place_append_tag(
         Nonce::assume_unique_for_key(*nonce),
         Aad::from(&aad),
         &mut ciphertext,
     )
     .map_err(|_| SealError::Crypto)?;
-    let wrapped_dek = kw::wrap(vault_key.expose_bytes(), dek).ok_or(SealError::Crypto)?;
+    let wrapped_dek = kw::wrap(key.expose_bytes(), dek).ok_or(SealError::Crypto)?;
 
     Ok(SnapshotEnvelope {
         crypto_version: CRYPTO_VERSION,
         payload_schema_version: PAYLOAD_SCHEMA_VERSION,
+        env_key_version: key.version(),
         snapshot_id: ctx.snapshot_id,
         parent_id: ctx.parent_id,
         nonce: nonce.to_vec(),
@@ -152,10 +154,11 @@ pub(crate) fn seal_with(
 }
 
 /// Opens a snapshot in the order the protocol requires, failing closed at each
-/// step: structure, requested context, DEK unwrap, AAD from the requested
-/// context, then GCM authentication.
+/// step: structure, requested context, key version and DEK unwrap, AAD from
+/// the requested context, then GCM authentication. The caller picks `key` by
+/// the envelope's `env_key_version`; a relabelled version fails authentication.
 pub fn open_snapshot(
-    vault_key: &VaultKey,
+    key: &EnvironmentKey,
     requested: &SnapshotContext,
     wire: SnapshotEnvelopeWire,
 ) -> Result<Opened, OpenError> {
@@ -163,12 +166,15 @@ pub fn open_snapshot(
     if envelope.snapshot_id != requested.snapshot_id || envelope.parent_id != requested.parent_id {
         return Err(OpenError::Context);
     }
-    let dek =
-        kw::unwrap(vault_key.expose_bytes(), &envelope.wrapped_dek).ok_or(OpenError::Unwrap)?;
+    if envelope.env_key_version != key.version() {
+        return Err(OpenError::Unwrap);
+    }
+    let dek = kw::unwrap(key.expose_bytes(), &envelope.wrapped_dek).ok_or(OpenError::Unwrap)?;
 
     let aad = snapshot_aad(
         envelope.crypto_version,
         envelope.payload_schema_version,
+        envelope.env_key_version,
         requested.workspace_id,
         requested.project_id,
         requested.environment_id,
@@ -180,11 +186,11 @@ pub fn open_snapshot(
         .as_slice()
         .try_into()
         .map_err(|_| OpenError::Validation(ProtocolError::Length("nonce")))?;
-    let key = LessSafeKey::new(
+    let aead = LessSafeKey::new(
         UnboundKey::new(&AES_256_GCM, dek.as_ref()).map_err(|_| OpenError::Authentication)?,
     );
     let mut buf = Zeroizing::new(envelope.ciphertext_and_tag);
-    let len = key
+    let len = aead
         .open_in_place(
             Nonce::assume_unique_for_key(nonce),
             Aad::from(&aad),
@@ -205,7 +211,7 @@ pub fn open_snapshot(
 /// authenticated: it is part of the AAD, so a relabelled parent fails GCM.
 /// Callers must check freshness themselves (see the rollback rules).
 pub fn open_snapshot_by_id(
-    vault_key: &VaultKey,
+    key: &EnvironmentKey,
     location: &Location,
     snapshot_id: Uuid,
     wire: SnapshotEnvelopeWire,
@@ -223,7 +229,7 @@ pub fn open_snapshot_by_id(
         snapshot_id,
         parent_id,
     };
-    open_snapshot(vault_key, &ctx, wire)
+    open_snapshot(key, &ctx, wire)
 }
 
 #[cfg(test)]
@@ -242,7 +248,7 @@ mod tests {
 
     #[test]
     fn random_seal_open_round_trip() {
-        let vault = VaultKey::generate().unwrap();
+        let vault = EnvironmentKey::generate(1).unwrap();
         let c = ctx(Some(Uuid::new_v4()));
         let envelope = seal_snapshot(&vault, &c, b"{\"x\":1}").unwrap();
         let wire = SnapshotEnvelopeWire::from(&envelope);
@@ -253,7 +259,7 @@ mod tests {
 
     #[test]
     fn every_seal_uses_a_fresh_dek_and_nonce() {
-        let vault = VaultKey::generate().unwrap();
+        let vault = EnvironmentKey::generate(1).unwrap();
         let c = ctx(None);
         let a = seal_snapshot(&vault, &c, b"same").unwrap();
         let b = seal_snapshot(&vault, &c, b"same").unwrap();
@@ -265,7 +271,7 @@ mod tests {
 
     #[test]
     fn refuses_oversized_and_self_parented() {
-        let vault = VaultKey::generate().unwrap();
+        let vault = EnvironmentKey::generate(1).unwrap();
         let big = vec![b'a'; MAX_PLAINTEXT_LEN + 1];
         assert!(matches!(
             seal_snapshot(&vault, &ctx(None), &big),
@@ -281,7 +287,7 @@ mod tests {
 
     #[test]
     fn open_by_id_authenticates_the_parent() {
-        let vault = VaultKey::generate().unwrap();
+        let vault = EnvironmentKey::generate(1).unwrap();
         let parent = Uuid::new_v4();
         let c = ctx(Some(parent));
         let loc = Location {
@@ -308,7 +314,7 @@ mod tests {
 
     #[test]
     fn moving_a_snapshot_to_another_environment_fails() {
-        let vault = VaultKey::generate().unwrap();
+        let vault = EnvironmentKey::generate(1).unwrap();
         let c = ctx(None);
         let wire = SnapshotEnvelopeWire::from(&seal_snapshot(&vault, &c, b"x").unwrap());
         let moved = SnapshotContext {

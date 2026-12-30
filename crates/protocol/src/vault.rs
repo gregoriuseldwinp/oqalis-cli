@@ -10,7 +10,7 @@ pub const VAULT_ALGORITHM: &str = "A256KW";
 pub struct VaultEnvelopeWire {
     pub crypto_version: u32,
     pub algorithm: String,
-    /// Monotonic per-workspace envelope version; 1 for the initial envelope.
+    /// Monotonic per-user envelope version; 1 for the initial envelope.
     pub version: i32,
     pub wrapped_vault_key: String,
 }

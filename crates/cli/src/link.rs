@@ -48,6 +48,22 @@ pub fn check_file_path(file: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// No part of the dotenv path may be a symlink: a cloned repository could
+/// otherwise point `pull` at a file outside the project, or make `push` read one.
+pub fn refuse_symlinks(dir: &Path, file: &str) -> Result<(), String> {
+    let mut path = dir.to_path_buf();
+    for part in Path::new(file).components() {
+        path.push(part);
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "{} is a symbolic link; the dotenv file and its folders must be real, inside the project",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Linked {
     pub fn env_file(&self) -> PathBuf {
         self.dir.join(&self.link.file)
@@ -80,8 +96,14 @@ pub fn find(start: &Path) -> Result<Option<Linked>, LinkError> {
             path: path.display().to_string(),
             reason,
         };
-        let link: Link = serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))?;
+        let mut link: Link = serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))?;
         check_file_path(&link.file).map_err(invalid)?;
+        // The file comes with the repository; its names are printed.
+        link.project = crate::prompt::printable(&link.project);
+        link.environment = crate::prompt::printable(&link.environment);
+        if link.file != crate::prompt::printable(&link.file) {
+            return Err(invalid("`file` contains control characters".to_owned()));
+        }
         return Ok(Some(Linked {
             link,
             dir: dir.to_path_buf(),
@@ -111,6 +133,21 @@ mod tests {
         assert!(check_file_path("a/../../.ssh/config").is_err());
         assert!(check_file_path("/etc/passwd").is_err());
         assert!(check_file_path("").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_dotenv_paths_are_refused() {
+        let root = std::env::temp_dir().join(format!("oqalis-symlink-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::fs::write(root.join("outside"), b"x").unwrap();
+        std::os::unix::fs::symlink(root.join("outside"), root.join(".env")).unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("conf")).unwrap();
+        assert!(refuse_symlinks(&root, ".env").is_err());
+        assert!(refuse_symlinks(&root, "conf/.env").is_err());
+        assert!(refuse_symlinks(&root, "real/.env").is_ok());
+        assert!(refuse_symlinks(&root, "missing/.env").is_ok());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
