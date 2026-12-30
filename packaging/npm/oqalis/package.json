@@ -1,0 +1,17 @@
+{
+  "name": "oqalis",
+  "version": "0.0.0",
+  "description": "OQALIS command-line client: end-to-end encrypted .env sync.",
+  "license": "UNLICENSED",
+  "homepage": "https://oqalis.my.id",
+  "bin": {
+    "oqalis": "bin/oqalis.js"
+  },
+  "files": [
+    "bin/oqalis.js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {}
+}
