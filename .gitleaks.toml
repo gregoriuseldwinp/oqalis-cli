@@ -1,0 +1,9 @@
+# gitleaks: the default rules, minus the published protocol test vectors.
+# Their keys are fixed test inputs shared with oqalis-server, never real ones.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Protocol test vectors"
+paths = ['''(^|/)protocol/vectors/crypto-v[0-9]+\.json$''']
