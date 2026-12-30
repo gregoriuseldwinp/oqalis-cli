@@ -15,6 +15,15 @@ sha() {
   awk -v f="oqalis-v${version}-$1.tar.gz" '$2 == f { print $1 }' "$sums" | grep -E '^[0-9a-f]{64}$'
 }
 
+# A failed substitution inside the here-document below would not stop the
+# script, so every checksum is looked up first.
+for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+  sha "$target" >/dev/null || {
+    echo "formula.sh: no checksum for $target in $sums" >&2
+    exit 1
+  }
+done
+
 cat <<FORMULA
 class Oqalis < Formula
   desc "End-to-end encrypted .env sync"

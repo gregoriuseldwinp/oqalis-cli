@@ -4,7 +4,7 @@
 // downloaded or executed at install time.
 "use strict";
 
-const { spawnSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 
 const PACKAGES = {
   "darwin arm64": "@oqalis/cli-darwin-arm64",
@@ -30,13 +30,41 @@ try {
   process.exit(1);
 }
 
-const result = spawnSync(binary, process.argv.slice(2), { stdio: "inherit" });
-if (result.error) {
-  console.error(`oqalis: cannot start ${binary}: ${result.error.message}`);
+// The binary runs as a child of this launcher, which passes on what a
+// supervisor or `docker stop` sends it, so `oqalis run -- app` stops when
+// asked, and ends the way the binary did.
+const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
+// Ctrl-C and Ctrl-\ reach the child from the terminal already (same process
+// group); passing them on would deliver them twice. The launcher only has to
+// outlive them.
+const fromTerminal = ["SIGINT", "SIGQUIT"];
+const forwarded = ["SIGTERM", "SIGHUP", "SIGUSR1", "SIGUSR2"];
+for (const signal of fromTerminal) {
+  process.on(signal, () => {
+    if (!process.stdin.isTTY) child.kill(signal);
+  });
+}
+for (const signal of forwarded) {
+  process.on(signal, () => {
+    try {
+      child.kill(signal);
+    } catch {
+      // The child already ended.
+    }
+  });
+}
+child.on("error", (error) => {
+  console.error(`oqalis: cannot start ${binary}: ${error.message}`);
   process.exit(1);
-}
-if (result.signal) {
-  // Die the same way the binary did, so the caller sees the signal.
-  process.kill(process.pid, result.signal);
-}
-process.exit(result.status ?? 1);
+});
+child.on("exit", (code, signal) => {
+  if (signal) {
+    // Die the same way the binary did, so the caller sees the signal. Node
+    // ignores some signals; then a failing status has to do.
+    for (const s of [...fromTerminal, ...forwarded]) process.removeAllListeners(s);
+    process.kill(process.pid, signal);
+    setTimeout(() => process.exit(1), 50);
+    return;
+  }
+  process.exit(code ?? 1);
+});
