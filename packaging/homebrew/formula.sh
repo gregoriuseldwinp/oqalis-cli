@@ -18,7 +18,7 @@ sha() {
 cat <<FORMULA
 class Oqalis < Formula
   desc "End-to-end encrypted .env sync"
-  homepage "https://oqalis.my.id"
+  homepage "https://oqalis.com"
   version "${version}"
 
   on_macos do

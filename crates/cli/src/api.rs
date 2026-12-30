@@ -14,7 +14,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 /// The beta API. Overridden by `--api-url` / `OQALIS_API_URL` and remembered after login.
-pub const DEFAULT_API_URL: &str = "https://api.oqalis.my.id";
+pub const DEFAULT_API_URL: &str = "https://api.oqalis.com";
 
 /// Every CLI token gets all scopes it needs for push, pull and vault recovery.
 pub const CLI_SCOPES: &[&str] = &[
@@ -933,17 +933,17 @@ mod tests {
     #[test]
     fn api_url_rules() {
         assert_eq!(
-            parse_api_url("https://api.oqalis.my.id/", false)
+            parse_api_url("https://api.oqalis.com/", false)
                 .unwrap()
                 .as_str(),
-            "https://api.oqalis.my.id/"
+            "https://api.oqalis.com/"
         );
-        assert!(parse_api_url("http://api.oqalis.my.id", true).is_err());
+        assert!(parse_api_url("http://api.oqalis.com", true).is_err());
         assert!(parse_api_url("http://127.0.0.1:8080", false).is_err());
         assert!(parse_api_url("http://127.0.0.1:8080", true).is_ok());
-        assert!(parse_api_url("https://user:pw@api.oqalis.my.id", false).is_err());
-        assert!(parse_api_url("https://api.oqalis.my.id/?x=1", false).is_err());
-        assert!(parse_api_url("ftp://api.oqalis.my.id", false).is_err());
+        assert!(parse_api_url("https://user:pw@api.oqalis.com", false).is_err());
+        assert!(parse_api_url("https://api.oqalis.com/?x=1", false).is_err());
+        assert!(parse_api_url("ftp://api.oqalis.com", false).is_err());
     }
 
     #[test]

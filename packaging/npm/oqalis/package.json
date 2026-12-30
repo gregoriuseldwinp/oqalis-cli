@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "description": "OQALIS command-line client: end-to-end encrypted .env sync.",
   "license": "UNLICENSED",
-  "homepage": "https://oqalis.my.id",
+  "homepage": "https://oqalis.com",
   "bin": {
     "oqalis": "bin/oqalis.js"
   },

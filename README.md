@@ -92,7 +92,7 @@ oqalis logout [--forget-vault-key]
   shows the recovery key once and requires you to type it back before uploading.
 - `logout` revokes the token on the server. The vault key stays on the device
   unless you pass `--forget-vault-key`; after that only the recovery key restores it.
-- The API defaults to `https://api.oqalis.my.id`; override with
+- The API defaults to `https://api.oqalis.com`; override with
   `--api-url` or `OQALIS_API_URL`. Redirects are refused so a token is never sent
   elsewhere. Plain http is accepted only for a loopback core with
   `OQALIS_INSECURE_LOOPBACK=true`.

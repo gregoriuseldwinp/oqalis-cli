@@ -398,14 +398,14 @@ mod tests {
 
     #[test]
     fn keys_are_scoped_by_api_host_and_user() {
-        let a = Url::parse("https://api.oqalis.my.id").unwrap();
+        let a = Url::parse("https://api.oqalis.com").unwrap();
         let b = Url::parse("http://127.0.0.1:8080").unwrap();
         let user = Uuid::nil();
-        assert_eq!(token_key(&a), "cli-token@api.oqalis.my.id");
+        assert_eq!(token_key(&a), "cli-token@api.oqalis.com");
         assert_eq!(token_key(&b), "cli-token@127.0.0.1:8080");
         assert_eq!(
             vault_key_key(&a, user),
-            "vault-key@api.oqalis.my.id/user/00000000-0000-0000-0000-000000000000"
+            "vault-key@api.oqalis.com/user/00000000-0000-0000-0000-000000000000"
         );
     }
 
