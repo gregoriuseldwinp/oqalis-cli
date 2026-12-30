@@ -210,6 +210,190 @@
       "name": "parent_swapped"
     }
   ],
+  "revision_2027_01": {
+    "deposit_endorsement": {
+      "deposit_key_version": 1,
+      "deposit_public_key": "cKbeq75i_ITjoBXtxbmkQ_V2KfK-oVNjS-dSnGXWOy0",
+      "endorsement": {
+        "enc": "oEXSnhgQ2kjMU4rEkv501ckzFwHhjUuWz0mwnuLerlY",
+        "endorser_id": "00000000-0000-4000-8000-000000000b01",
+        "endorser_key_version": 1,
+        "recipient_id": "00000000-0000-4000-8000-000000000b02",
+        "recipient_key_version": 1,
+        "sealed_public_key": "w_ayhFv3e5E_W56F6qlZ7HRDAflCdtiuEUReb6kxBfWix1D-PeDM5PG4npSh5X9S"
+      },
+      "ikm_e": "ep7OvkFpTO9GwNRLkJq-ODePhvC9t2BjPYi_CaxHg5I",
+      "info_utf8": "{\"crypto_version\":2,\"deposit_key_version\":1,\"endorser_id\":\"00000000-0000-4000-8000-000000000b01\",\"endorser_key_version\":1,\"environment_id\":\"00000000-0000-4000-8000-000000000a03\",\"purpose\":\"oqalis-deposit-key-endorsement\",\"recipient_id\":\"00000000-0000-4000-8000-000000000b02\",\"recipient_key_version\":1,\"workspace_id\":\"00000000-0000-4000-8000-000000000a01\"}",
+      "wrong_endorser_public_key": "HyYryHNe7kxN9Qc7QEqTGP2nt8AlYuW2ClYiHX_JVWI"
+    },
+    "deposit_v2": {
+      "created_at": 1800000000,
+      "earliest_now": 1799999400,
+      "expired_at": 1802592001,
+      "fresh_until": 1802592000,
+      "ikm_e": "1XkrA8KXbj3hYwpDj8JlA-KwCP-DLC77RryGJpsaupA",
+      "info_utf8": "{\"created_at\":1800000000,\"crypto_version\":2,\"deposit_key_version\":1,\"environment_id\":\"00000000-0000-4000-8000-000000000a03\",\"project_id\":\"00000000-0000-4000-8000-000000000a02\",\"purpose\":\"oqalis-pending-update\",\"sender_key_version\":1,\"sender_user_id\":\"00000000-0000-4000-8000-000000000b02\",\"update_id\":\"00000000-0000-4000-8000-000000000d01\",\"workspace_id\":\"00000000-0000-4000-8000-000000000a01\"}",
+      "plaintext_utf8": "{\"entries\":[{\"name\":\"STRIPE_KEY\",\"type\":\"secret\",\"value\":\"sk_test_123\"}],\"schema_version\":1}",
+      "relabelled_created_at": 1800000001,
+      "sender_user_id": "00000000-0000-4000-8000-000000000b02",
+      "too_early_now": 1799999399,
+      "update": {
+        "algorithm": "HPKE-AUTH-X25519-SHA256-A256GCM",
+        "ciphertext": "Tdi3Y05ajycUyQCKWkPb45pf2BEoFqbR_jrvnYas9OKsKw5o2tu6DaEInYNbApWR1KzUdW4osR2Iac-V5MPSy59j9sUuV9NzZuxtx3YJk4JL9GSUvhxD718tJbojEqem0zdb0-hxhUxhJUNZ",
+        "created_at": 1800000000,
+        "crypto_version": 2,
+        "deposit_key_version": 1,
+        "enc": "SAvpsN7ZlETCEKa-NkSl5g9kthrzhzVTQTWISTV-rlY",
+        "sender_key_version": 1,
+        "update_id": "00000000-0000-4000-8000-000000000d01"
+      }
+    },
+    "ids": {
+      "guest_id": "00000000-0000-4000-8000-000000000b03",
+      "other_environment_id": "00000000-0000-4000-8000-000000000a04"
+    },
+    "key_bindings": [
+      {
+        "binding_signature": "DnAX8hYdlO10UeplK_Bdh6iAkGrM0DC_T-xp4FKvpgpyPmzZmN86nVezodazl2JqBlH64Yu2VkJSn4keDn9pBA",
+        "message_utf8": "{\"crypto_version\":2,\"purpose\":\"oqalis-key-binding\",\"signing_key_version\":1,\"user_id\":\"00000000-0000-4000-8000-000000000b01\",\"user_key_version\":1,\"user_public_key\":\"M2lQ9QDet91rW8Z02B-mB5mJHTpZM5cDJ17U2MTnFlc\"}",
+        "signing_key_version": 1,
+        "signing_public_key": "mtjKmNi73YlvTf7UQaiMJ8tlnXS9HrszCLH6BRx4wNE",
+        "user_id": "00000000-0000-4000-8000-000000000b01",
+        "user_key_version": 1,
+        "user_public_key": "M2lQ9QDet91rW8Z02B-mB5mJHTpZM5cDJ17U2MTnFlc"
+      },
+      {
+        "binding_signature": "NL5BqvFc7Aj5y4OdPc-3Qst9k2rfi95IlWpySWIzvLc4y87ggKgKzZUir8VCE8oTSuqzwb-wV4auVGrkYQppAg",
+        "message_utf8": "{\"crypto_version\":2,\"purpose\":\"oqalis-key-binding\",\"signing_key_version\":1,\"user_id\":\"00000000-0000-4000-8000-000000000b02\",\"user_key_version\":1,\"user_public_key\":\"HyYryHNe7kxN9Qc7QEqTGP2nt8AlYuW2ClYiHX_JVWI\"}",
+        "signing_key_version": 1,
+        "signing_public_key": "V9cqzeMxOI-ixUkrQt67_lKAd2wd5SDdgFuHphUjGhY",
+        "user_id": "00000000-0000-4000-8000-000000000b02",
+        "user_key_version": 1,
+        "user_public_key": "HyYryHNe7kxN9Qc7QEqTGP2nt8AlYuW2ClYiHX_JVWI"
+      }
+    ],
+    "negative_key_bindings": [
+      {
+        "binding_signature": "lEusPFPOIDO_BOEewWW7AXSbQpDI5BtqL5UM8LSRKb-Xt8vUfgLYYa5ewVHTHmyaS4kBTdUsfevKUQTm5_WXCQ",
+        "expected": "reject_signature",
+        "name": "signed_by_another_identity",
+        "signing_key_version": 1,
+        "signing_public_key": "mtjKmNi73YlvTf7UQaiMJ8tlnXS9HrszCLH6BRx4wNE",
+        "user_id": "00000000-0000-4000-8000-000000000b01",
+        "user_key_version": 1,
+        "user_public_key": "M2lQ9QDet91rW8Z02B-mB5mJHTpZM5cDJ17U2MTnFlc"
+      },
+      {
+        "binding_signature": "eXIYvC6pAeqYFGGb5QSGtOMXTrPv7mg8il6XapamxEQOpGNn9-qiAkupSBw2lVpOevG462PS5ItunHIH54UuBQ",
+        "expected": "reject_signature",
+        "name": "signature_for_another_purpose",
+        "signing_key_version": 1,
+        "signing_public_key": "mtjKmNi73YlvTf7UQaiMJ8tlnXS9HrszCLH6BRx4wNE",
+        "user_id": "00000000-0000-4000-8000-000000000b01",
+        "user_key_version": 1,
+        "user_public_key": "M2lQ9QDet91rW8Z02B-mB5mJHTpZM5cDJ17U2MTnFlc"
+      }
+    ],
+    "roster": {
+      "negative": [
+        {
+          "expected": "reject_signature",
+          "hash": "b735d90050eeea5b81990095051248dc5518604910cf890cedc6ae32f2ea1282",
+          "name": "field_changed_after_signing",
+          "position": 1,
+          "signature": "ZlyWgtMc1hyNkh1zhezRV58lKek6kq4DAcBdzHyBdLKOyNAiiN-V12LOiAsFKGzclo4FAJoSiJNFcGe985MvCw",
+          "statement_json": "{\"crypto_version\":2,\"issued_at\":1800000001,\"kind\":\"genesis\",\"members\":[{\"email\":\"owner@example.test\",\"environment_ids\":[],\"role\":\"owner\",\"user_id\":\"00000000-0000-4000-8000-000000000b01\"},{\"email\":\"member@example.test\",\"environment_ids\":[],\"role\":\"owner\",\"user_id\":\"00000000-0000-4000-8000-000000000b02\"}],\"prev\":\"\",\"seq\":1,\"signer_id\":\"00000000-0000-4000-8000-000000000b01\",\"signer_key_version\":1,\"workspace_id\":\"00000000-0000-4000-8000-000000000a01\"}"
+        },
+        {
+          "expected": "reject_stale",
+          "hash": "9b6985b2f855ebc19f667e3059ccc6b55d50e82b7706aa40ee7f697e5a1da0eb",
+          "name": "wrong_prev",
+          "position": 3,
+          "signature": "dJOCypwNcAYBN4jmjNAbVo48QW4A98r62HOZws7pIlcLJiUb3_o2OazRpn6_6XT19ECN9298_MOPXBurluLgDg",
+          "statement_json": "{\"crypto_version\":2,\"issued_at\":1800000003,\"kind\":\"remove_member\",\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"seq\":3,\"signer_id\":\"00000000-0000-4000-8000-000000000b01\",\"signer_key_version\":1,\"user_id\":\"00000000-0000-4000-8000-000000000b03\",\"workspace_id\":\"00000000-0000-4000-8000-000000000a01\"}"
+        },
+        {
+          "expected": "reject_not_authorized",
+          "hash": "e963bd64c898f0a83d58965b92fe27a7a5757a232fe5e0771ddeb46f2ec25d0e",
+          "name": "admin_promotes_to_admin",
+          "position": 3,
+          "signature": "KLUoBbZvMgDk13T3j7qHVpVUA8_FKFDPIMH58g8DN4NBcVm-Ft1FT_12OqyRxyMPhydkfzFwbKeF5l48byiMAw",
+          "statement_json": "{\"crypto_version\":2,\"issued_at\":1800000003,\"kind\":\"set_member\",\"member\":{\"email\":\"guest@example.test\",\"environment_ids\":[],\"role\":\"admin\",\"user_id\":\"00000000-0000-4000-8000-000000000b03\"},\"prev\":\"7615880396effae63bd552074b80ec0a9cd800e3b2a9d11a31d4f453a059e6a6\",\"seq\":3,\"signer_id\":\"00000000-0000-4000-8000-000000000b02\",\"signer_key_version\":1,\"workspace_id\":\"00000000-0000-4000-8000-000000000a01\"}"
+        }
+      ],
+      "reach": {
+        "00000000-0000-4000-8000-000000000a03": [
+          "00000000-0000-4000-8000-000000000b01",
+          "00000000-0000-4000-8000-000000000b02",
+          "00000000-0000-4000-8000-000000000b03"
+        ],
+        "00000000-0000-4000-8000-000000000a04": [
+          "00000000-0000-4000-8000-000000000b01",
+          "00000000-0000-4000-8000-000000000b02"
+        ]
+      },
+      "signers": {
+        "00000000-0000-4000-8000-000000000b01": "mtjKmNi73YlvTf7UQaiMJ8tlnXS9HrszCLH6BRx4wNE",
+        "00000000-0000-4000-8000-000000000b02": "V9cqzeMxOI-ixUkrQt67_lKAd2wd5SDdgFuHphUjGhY"
+      },
+      "statements": [
+        {
+          "hash": "b735d90050eeea5b81990095051248dc5518604910cf890cedc6ae32f2ea1282",
+          "signature": "ZlyWgtMc1hyNkh1zhezRV58lKek6kq4DAcBdzHyBdLKOyNAiiN-V12LOiAsFKGzclo4FAJoSiJNFcGe985MvCw",
+          "statement_json": "{\"crypto_version\":2,\"issued_at\":1800000001,\"kind\":\"genesis\",\"members\":[{\"email\":\"owner@example.test\",\"environment_ids\":[],\"role\":\"owner\",\"user_id\":\"00000000-0000-4000-8000-000000000b01\"},{\"email\":\"member@example.test\",\"environment_ids\":[],\"role\":\"admin\",\"user_id\":\"00000000-0000-4000-8000-000000000b02\"}],\"prev\":\"\",\"seq\":1,\"signer_id\":\"00000000-0000-4000-8000-000000000b01\",\"signer_key_version\":1,\"workspace_id\":\"00000000-0000-4000-8000-000000000a01\"}"
+        },
+        {
+          "hash": "7615880396effae63bd552074b80ec0a9cd800e3b2a9d11a31d4f453a059e6a6",
+          "signature": "g6epH5SqPbk69PLXOoTVwKF9BL_0UGSh5SWSUW5ys-GbvLkKEhwb8I04uTnvWQkqAiWkLWOMcyKjaZg7vFcrBg",
+          "statement_json": "{\"crypto_version\":2,\"issued_at\":1800000002,\"kind\":\"set_member\",\"member\":{\"email\":\"guest@example.test\",\"environment_ids\":[\"00000000-0000-4000-8000-000000000a03\"],\"role\":\"viewer\",\"user_id\":\"00000000-0000-4000-8000-000000000b03\"},\"prev\":\"b735d90050eeea5b81990095051248dc5518604910cf890cedc6ae32f2ea1282\",\"seq\":2,\"signer_id\":\"00000000-0000-4000-8000-000000000b02\",\"signer_key_version\":1,\"workspace_id\":\"00000000-0000-4000-8000-000000000a01\"}"
+        }
+      ],
+      "workspace_id": "00000000-0000-4000-8000-000000000a01"
+    },
+    "signing_keys": [
+      {
+        "fingerprint": "1738 3327 d3f7 0f1e dbc8 f0f5 0ea4 66a7",
+        "public_key": "mtjKmNi73YlvTf7UQaiMJ8tlnXS9HrszCLH6BRx4wNE",
+        "seed": "S-O-uMC3FGKpBRHpeT8hnSsUyFllphlUuIMm3D0GQ1c",
+        "user": "owner",
+        "user_id": "00000000-0000-4000-8000-000000000b01",
+        "vault_key": "RrcM6IV0EqQazvixiKceZkXF3IgosV9jQyAcix5RpNw",
+        "version": 1,
+        "wrapped_private_key": "YFj7xWth9BlRImxT-vWwCmMtPYV7Gs9WYfXDM4oMYsercteGce6oKg"
+      },
+      {
+        "fingerprint": "2e13 7026 5472 8c95 e580 2108 c969 f358",
+        "public_key": "V9cqzeMxOI-ixUkrQt67_lKAd2wd5SDdgFuHphUjGhY",
+        "seed": "_Q5PJvd4j9IlwhF-91dsZtSVJw8pPhnlUsemTv3IyQg",
+        "user": "member",
+        "user_id": "00000000-0000-4000-8000-000000000b02",
+        "vault_key": "ETvbYPpyEDQlOZFgOf3TILuGGaVhwtItibFYNjVKGPM",
+        "version": 1,
+        "wrapped_private_key": "mZYdicn-ax-xOQahRXuoUmYQsqBvUJTAm1ELa0sxG4Y-MfS8wLQHFA"
+      }
+    ],
+    "signing_rotation": {
+      "message_utf8": "{\"crypto_version\":2,\"new_public_key\":\"WjSbsUXWZt2UBAwJ8AWkLz8Hjkg0JwDxsSKOxzD1fTg\",\"new_version\":2,\"user_id\":\"00000000-0000-4000-8000-000000000b01\"}",
+      "new_public_key": "WjSbsUXWZt2UBAwJ8AWkLz8Hjkg0JwDxsSKOxzD1fTg",
+      "new_seed": "Li4mig9qQAkgmAgLJPn2VEqJ0nMttPO3dnZWHKyBlSw",
+      "new_version": 2,
+      "previous_public_key": "mtjKmNi73YlvTf7UQaiMJ8tlnXS9HrszCLH6BRx4wNE",
+      "previous_signature": "8PiXqTqgXSk0IDcLRsM7EV1jYQaG2JOQiB27PMFnGknJLAKPj6eV67og70L_UCVw-tUFJ6nVNazpH36COw77DQ",
+      "user_id": "00000000-0000-4000-8000-000000000b01"
+    },
+    "vault_link_v3": {
+      "approver_private_key": "kJLRL3MLrDNbByL51_W78tdCo5voX5-9mRyMo6JFnos",
+      "approver_public_key": "RWbU4ikuIvBKmmYx6R2qNkiutAobe4DO7xIYKgTywXg",
+      "code": "575809",
+      "code_with_another_approver_key": "062279",
+      "enc": "6IHCi9EjxLfSwHCz20dc0fuZ3OXw2F-n74OfT6lHoAA",
+      "ikm_e": "j1pnTU9CTCxmJKhFRc8ls_n4mtg-oKNesa-UhACsN1U",
+      "info_utf8": "{\"crypto_version\":2,\"link_id\":\"00000000-0000-4000-8000-000000000e01\",\"purpose\":\"oqalis-vault-link\",\"user_id\":\"00000000-0000-4000-8000-000000000b01\",\"vault_version\":1}",
+      "sealed_key": "Jz4BlZN8tykW9xOefPTww1FsjpUno3l9pPMr1JzcWc-OBIS3sWREX9CV9Hv-Ra8M",
+      "v1_code": "287776",
+      "wrong_approver_public_key": "M2lQ9QDet91rW8Z02B-mB5mJHTpZM5cDJ17U2MTnFlc"
+    }
+  },
   "snapshots": [
     {
       "aad_utf8": "{\"crypto_version\":2,\"env_key_version\":1,\"environment_id\":\"00000000-0000-4000-8000-000000000a03\",\"parent_id\":null,\"payload_schema_version\":1,\"project_id\":\"00000000-0000-4000-8000-000000000a02\",\"snapshot_id\":\"00000000-0000-4000-8000-000000000c01\",\"workspace_id\":\"00000000-0000-4000-8000-000000000a01\"}",

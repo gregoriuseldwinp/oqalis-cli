@@ -35,9 +35,33 @@ pub(super) fn is_loader_variable(name: &str) -> bool {
         "JDK_JAVA_OPTIONS",
         "GIT_SSH_COMMAND",
         "GIT_EXEC_PATH",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "NPM_CONFIG_NODE_OPTIONS",
+        "PYTHONINSPECT",
+        "PYTHONBREAKPOINT",
+        "CLASSPATH",
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "GEM_HOME",
+        "GEM_PATH",
+        "BUNDLE_GEMFILE",
+        // Where programs look for their own startup files.
+        "HOME",
+        "ZDOTDIR",
+        "XDG_CONFIG_HOME",
+        "EDITOR",
+        "VISUAL",
+        "PAGER",
+        "GIT_PAGER",
+        "GIT_EDITOR",
     ];
     let upper = name.to_ascii_uppercase();
-    EXACT.contains(&upper.as_str()) || upper.starts_with("LD_") || upper.starts_with("DYLD_")
+    EXACT.contains(&upper.as_str())
+        || ["LD_", "DYLD_", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"]
+            .iter()
+            .any(|p| upper.starts_with(p))
 }
 
 /// Decrypts the head in memory and hands its entries to `command`. Nothing is
@@ -123,6 +147,12 @@ mod tests {
             "NODE_OPTIONS",
             "BASH_ENV",
             "node_options",
+            "NPM_CONFIG_NODE_OPTIONS",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_VALUE_0",
+            "HOME",
+            "ZDOTDIR",
         ] {
             assert!(is_loader_variable(name), "{name}");
         }

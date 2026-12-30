@@ -170,7 +170,8 @@ fn device_login(ctx: &Ctx) -> Result<IssuedToken, CliError> {
         started.user_code
     );
     eprintln!("Waiting for approval…");
-    let deadline = Instant::now() + Duration::from_secs(started.expires_in);
+    // A sign-in that takes longer than a day is not one the server meant.
+    let deadline = Instant::now() + Duration::from_secs(started.expires_in.min(86_400));
     let mut interval = Duration::from_secs(started.interval.max(1));
     while Instant::now() < deadline {
         std::thread::sleep(interval);
@@ -223,13 +224,27 @@ pub fn logout(ctx: &mut Ctx, forget_vault_key: bool) -> Result<(), CliError> {
         _ => eprintln!("No token stored on this device."),
     }
     ctx.store.delete(&key)?;
-    if forget_vault_key && let Some(user) = ctx.config.user_id {
-        ctx.store.delete(&vault_key_key(ctx.api.base(), user))?;
-        eprintln!("Removed the vault key from this device. Only your recovery key can restore it.");
+    let mut vault_key_left = false;
+    if forget_vault_key {
+        match ctx.config.user_id {
+            Some(user) => {
+                ctx.store.delete(&vault_key_key(ctx.api.base(), user))?;
+                eprintln!(
+                    "Removed the vault key from this device. Only your recovery key can restore it."
+                );
+            }
+            None => vault_key_left = true,
+        }
     }
     ctx.config.token_id = None;
     ctx.config.token_expires_at = None;
     ctx.config.save()?;
+    if vault_key_left {
+        return Err(CliError::msg(
+            "signed out, but the vault key was NOT removed: this device no longer knows which account it \
+             belongs to. Delete the `vault-key@...` entry of service `oqalis` from the OS keychain by hand",
+        ));
+    }
     Ok(())
 }
 

@@ -24,6 +24,7 @@ mod hpke;
 mod keys;
 mod kw;
 mod link;
+mod signing;
 mod snapshot;
 mod vault;
 
@@ -31,7 +32,8 @@ mod vault;
 mod vectors;
 
 pub use deposit::{
-    UpdateError, UpdateSender, create_deposit_key, deposit_fingerprint, open_update, seal_update,
+    UpdateError, UpdateSender, create_deposit_key, deposit_fingerprint, open_endorsement,
+    open_update, open_update_v2, seal_endorsement, seal_update, seal_update_v2, verify_deposit_key,
 };
 pub use environment::{
     EnvironmentKey, GrantContext, GrantError, KeyPairError, PublicKey, UserKeyPair, open_grant,
@@ -39,7 +41,11 @@ pub use environment::{
 };
 pub use fingerprint::file_fingerprint;
 pub use keys::{KEY_LEN, RecoveryKey, RecoveryKeyError, VaultKey};
-pub use link::{LinkError, LinkRequest, LinkSealError, link_nonce, seal_link};
+pub use link::{LinkApprover, LinkError, LinkRequest, LinkSealError, link_nonce};
+pub use signing::{
+    BadSignature, SIGNATURE_LEN, SIGNING_PUBLIC_KEY_LEN, SigningKeyPair, SigningPublicKey, verify,
+    verify_key_binding, verify_signing_rotation,
+};
 pub use snapshot::{
     Location, OpenError, Opened, PAYLOAD_SCHEMA_VERSION, SealError, SnapshotContext, open_snapshot,
     open_snapshot_by_id, seal_snapshot,

@@ -61,6 +61,34 @@ pub fn link_info(crypto_version: u32, user_id: Uuid, link_id: Uuid, vault_versio
     .into_bytes()
 }
 
+const SAS_V3_LABEL: &[u8] = b"oqalis-vault-link-v3/sas\0";
+/// Length of the approving device's ephemeral X25519 public key.
+pub const LINK_APPROVER_KEY_LEN: usize = 32;
+
+/// Six-digit code both devices show before anything is sealed: as
+/// [`link_sas`], but also covering the approving device's ephemeral public key
+/// `A`, which it then uses as the HPKE auth-mode sender key when sealing the
+/// vault key. The new device commits to its key before seeing the nonce and
+/// `A`, so a server gets one blind guess at the code, and only the holder of
+/// `A`'s private half can produce a seal that opens.
+pub fn link_sas_v3(
+    link_id: Uuid,
+    public_key: &[u8],
+    nonce: &[u8],
+    approver_public_key: &[u8],
+) -> String {
+    let h: [u8; 32] = Sha256::new()
+        .chain_update(SAS_V3_LABEL)
+        .chain_update(link_id.as_bytes())
+        .chain_update(public_key)
+        .chain_update(nonce)
+        .chain_update(approver_public_key)
+        .finalize()
+        .into();
+    let n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) % 1_000_000;
+    format!("{n:06}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

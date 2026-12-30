@@ -189,6 +189,14 @@ pub struct EnvState {
     pub revision: i64,
     /// Keyed fingerprint of the local file as last synced (see `file_fingerprint`).
     pub file_fingerprint: Option<String>,
+    /// Environment key version the snapshot was sealed under. A later head may
+    /// not be sealed under an older one, which a removed member may still hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_version: Option<i32>,
+    /// SHA-256 of the snapshot's ciphertext, so the same id cannot come back
+    /// with other content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
 }
 
 impl SyncState {
@@ -211,9 +219,23 @@ impl SyncState {
 pub struct Pins {
     #[serde(default)]
     pub workspaces: BTreeMap<Uuid, BTreeMap<Uuid, BTreeMap<i32, String>>>,
+    /// Signing keys (identities) this device accepted: workspace, user, version.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub identities: BTreeMap<Uuid, BTreeMap<Uuid, BTreeMap<i32, String>>>,
+    /// The last roster statement this device verified per workspace. A roster
+    /// that does not contain it was rolled back or forked.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rosters: BTreeMap<Uuid, RosterFloor>,
     /// Loaded from the file named by `OQALIS_PINS`: nothing is added to it.
     #[serde(skip)]
     read_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RosterFloor {
+    pub seq: i64,
+    pub hash: String,
 }
 
 /// A CI runner or server has nobody to compare fingerprints. It gets the keys
@@ -255,8 +277,73 @@ impl Pins {
                 .get(&workspace_id)
                 .map(|w| BTreeMap::from([(workspace_id, w.clone())]))
                 .unwrap_or_default(),
+            identities: self
+                .identities
+                .get(&workspace_id)
+                .map(|w| BTreeMap::from([(workspace_id, w.clone())]))
+                .unwrap_or_default(),
+            rosters: self
+                .rosters
+                .get(&workspace_id)
+                .map(|f| BTreeMap::from([(workspace_id, f.clone())]))
+                .unwrap_or_default(),
             read_only: false,
         }
+    }
+
+    /// The pinned signing key of this user and version, base64url.
+    pub fn identity(&self, workspace_id: Uuid, user_id: Uuid, version: i32) -> Option<&str> {
+        self.identities
+            .get(&workspace_id)?
+            .get(&user_id)?
+            .get(&version)
+            .map(String::as_str)
+    }
+
+    /// The newest signing key version of this user that this device pinned.
+    pub fn highest_identity(&self, workspace_id: Uuid, user_id: Uuid) -> Option<i32> {
+        self.identities
+            .get(&workspace_id)?
+            .get(&user_id)?
+            .keys()
+            .next_back()
+            .copied()
+    }
+
+    /// Whether any signing key of this user was pinned before.
+    pub fn knows_identity(&self, workspace_id: Uuid, user_id: Uuid) -> bool {
+        self.identities
+            .get(&workspace_id)
+            .is_some_and(|w| w.contains_key(&user_id))
+    }
+
+    pub fn pin_identity(
+        &mut self,
+        workspace_id: Uuid,
+        user_id: Uuid,
+        version: i32,
+        public_key: &str,
+    ) {
+        self.identities
+            .entry(workspace_id)
+            .or_default()
+            .entry(user_id)
+            .or_default()
+            .insert(version, public_key.to_owned());
+    }
+
+    pub fn roster_floor(&self, workspace_id: Uuid) -> Option<&RosterFloor> {
+        self.rosters.get(&workspace_id)
+    }
+
+    pub fn set_roster_floor(&mut self, workspace_id: Uuid, seq: i64, hash: &str) {
+        self.rosters.insert(
+            workspace_id,
+            RosterFloor {
+                seq,
+                hash: hash.to_owned(),
+            },
+        );
     }
 
     /// The pinned key of this user and version, base64url.
@@ -268,6 +355,16 @@ impl Pins {
             .map(String::as_str)
     }
 
+    /// The newest key version of this user that this device pinned.
+    pub fn highest(&self, workspace_id: Uuid, user_id: Uuid) -> Option<i32> {
+        self.workspaces
+            .get(&workspace_id)?
+            .get(&user_id)?
+            .keys()
+            .next_back()
+            .copied()
+    }
+
     /// Whether any key of this user was pinned before.
     pub fn knows(&self, workspace_id: Uuid, user_id: Uuid) -> bool {
         self.workspaces
@@ -277,9 +374,15 @@ impl Pins {
 
     /// Drops every pinned key of this user. Returns whether there was one.
     pub fn forget(&mut self, workspace_id: Uuid, user_id: Uuid) -> bool {
-        self.workspaces
+        let key = self
+            .workspaces
             .get_mut(&workspace_id)
-            .is_some_and(|w| w.remove(&user_id).is_some())
+            .is_some_and(|w| w.remove(&user_id).is_some());
+        let identity = self
+            .identities
+            .get_mut(&workspace_id)
+            .is_some_and(|w| w.remove(&user_id).is_some());
+        key || identity
     }
 
     pub fn pin(&mut self, workspace_id: Uuid, user_id: Uuid, version: i32, public_key: &str) {
@@ -317,6 +420,46 @@ impl KeyVersions {
 
     pub fn set(&mut self, environment_id: Uuid, version: i32) {
         self.environments.insert(environment_id, version);
+    }
+}
+
+/// Updates from the dashboard that this device already merged, per
+/// environment. The server decides which updates it lists as pending, so one
+/// it lists again after a merge is a replay and is not merged twice.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppliedUpdates {
+    #[serde(default)]
+    environments: BTreeMap<Uuid, Vec<Uuid>>,
+}
+
+impl AppliedUpdates {
+    /// Ids kept per environment; the oldest are dropped first.
+    const KEPT: usize = 2000;
+
+    pub fn load() -> Result<Self, StoreError> {
+        load_json("applied-updates.json")
+    }
+
+    pub fn save(&self) -> Result<(), StoreError> {
+        save_json("applied-updates.json", self)
+    }
+
+    pub fn contains(&self, environment_id: Uuid, update_id: Uuid) -> bool {
+        self.environments
+            .get(&environment_id)
+            .is_some_and(|ids| ids.contains(&update_id))
+    }
+
+    pub fn add(&mut self, environment_id: Uuid, update_ids: &[Uuid]) {
+        let ids = self.environments.entry(environment_id).or_default();
+        for id in update_ids {
+            if !ids.contains(id) {
+                ids.push(*id);
+            }
+        }
+        let extra = ids.len().saturating_sub(Self::KEPT);
+        ids.drain(..extra);
     }
 }
 
@@ -446,6 +589,46 @@ mod tests {
         assert!(meta.file_type().is_file(), "the symlink was replaced");
         assert_eq!(std::fs::read(dir.join(".env")).unwrap(), b"SECRET=1\n");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_newest_pinned_version_is_remembered() {
+        let (ws, user) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut pins = Pins::default();
+        assert_eq!(pins.highest(ws, user), None);
+        pins.pin(ws, user, 3, "a");
+        pins.pin(ws, user, 1, "b");
+        assert_eq!(pins.highest(ws, user), Some(3));
+        assert_eq!(pins.highest(Uuid::new_v4(), user), None);
+    }
+
+    #[test]
+    fn merged_updates_are_remembered_per_environment() {
+        let (env, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let ids: Vec<Uuid> = (0..AppliedUpdates::KEPT + 5)
+            .map(|_| Uuid::new_v4())
+            .collect();
+        let mut applied = AppliedUpdates::default();
+        applied.add(env, &ids[..3]);
+        applied.add(env, &ids[..3]);
+        assert!(applied.contains(env, ids[0]));
+        assert!(!applied.contains(other, ids[0]));
+        assert_eq!(applied.environments[&env].len(), 3);
+        // The oldest ids make room once the limit is reached.
+        applied.add(env, &ids[3..]);
+        assert_eq!(applied.environments[&env].len(), AppliedUpdates::KEPT);
+        assert!(!applied.contains(env, ids[0]));
+        assert!(applied.contains(env, ids[ids.len() - 1]));
+    }
+
+    #[test]
+    fn older_sync_state_without_seal_fields_still_loads() {
+        let id = Uuid::new_v4();
+        let state: EnvState = serde_json::from_str(&format!(
+            r#"{{"snapshot_id":"{id}","revision":2,"file_fingerprint":null}}"#
+        ))
+        .unwrap();
+        assert_eq!((state.key_version, state.digest), (None, None));
     }
 
     #[test]

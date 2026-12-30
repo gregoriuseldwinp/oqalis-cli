@@ -42,7 +42,7 @@ fn rejects_each_malformed_field() {
             ProtocolError::UnsupportedPayloadSchema,
         ),
         (
-            |w| w.payload_schema_version = 2,
+            |w| w.payload_schema_version = 3,
             ProtocolError::UnsupportedPayloadSchema,
         ),
         (

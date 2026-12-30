@@ -111,7 +111,7 @@ proptest! {
         enc in b64_of_len(X25519_KEY_LEN),
         ciphertext in b64_of_len(48),
     ) {
-        let wire = PendingUpdateWire { crypto_version, algorithm, update_id, deposit_key_version, sender_key_version, enc, ciphertext };
+        let wire = PendingUpdateWire { crypto_version, algorithm, update_id, deposit_key_version, sender_key_version, enc, ciphertext, created_at: None };
         if let Ok(update) = PendingUpdate::try_from(wire.clone()) {
             prop_assert_eq!(PendingUpdateWire::from(&update), wire);
         }

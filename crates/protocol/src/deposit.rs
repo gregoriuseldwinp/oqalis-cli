@@ -118,6 +118,10 @@ pub struct PendingUpdateWire {
     /// HPKE encapsulated key.
     pub enc: String,
     pub ciphertext: String,
+    /// Deposit v2: when the depositor sealed it (Unix seconds), bound into the
+    /// HPKE info. Absent on v1 updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +132,7 @@ pub struct PendingUpdate {
     pub sender_key_version: i32,
     pub enc: Vec<u8>,
     pub ciphertext: Vec<u8>,
+    pub created_at: Option<i64>,
 }
 
 impl TryFrom<PendingUpdateWire> for PendingUpdate {
@@ -158,6 +163,9 @@ impl TryFrom<PendingUpdateWire> for PendingUpdate {
         if !(AEAD_TAG_LEN..=MAX_UPDATE_PLAINTEXT_LEN + AEAD_TAG_LEN).contains(&ciphertext.len()) {
             return Err(ProtocolError::Length("ciphertext"));
         }
+        if w.created_at.is_some_and(|t| t < 0) {
+            return Err(ProtocolError::Range("created_at"));
+        }
         Ok(Self {
             crypto_version: w.crypto_version,
             update_id,
@@ -165,6 +173,7 @@ impl TryFrom<PendingUpdateWire> for PendingUpdate {
             sender_key_version: w.sender_key_version,
             enc,
             ciphertext,
+            created_at: w.created_at,
         })
     }
 }
@@ -179,6 +188,7 @@ impl From<&PendingUpdate> for PendingUpdateWire {
             sender_key_version: u.sender_key_version,
             enc: encode_b64url(&u.enc),
             ciphertext: encode_b64url(&u.ciphertext),
+            created_at: u.created_at,
         }
     }
 }
@@ -219,6 +229,145 @@ pub fn pending_update_info(c: &UpdateContext) -> Vec<u8> {
     .into_bytes()
 }
 
+/// A deposit public key sealed to one recipient by a writer (32-byte key +
+/// 16-byte tag).
+pub const ENDORSEMENT_SEALED_LEN: usize = 48;
+
+/// A deposit public key sealed by a writer to one recipient, as sent and
+/// stored. Write-only members seal updates only to a key opened from one of
+/// these, never to the bare key the server returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DepositEndorsementWire {
+    pub recipient_id: String,
+    pub recipient_key_version: i32,
+    pub endorser_id: String,
+    pub endorser_key_version: i32,
+    pub enc: String,
+    pub sealed_public_key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DepositEndorsement {
+    pub recipient_id: Uuid,
+    pub recipient_key_version: i32,
+    pub endorser_id: Uuid,
+    pub endorser_key_version: i32,
+    pub enc: Vec<u8>,
+    pub sealed_public_key: Vec<u8>,
+}
+
+impl TryFrom<DepositEndorsementWire> for DepositEndorsement {
+    type Error = ProtocolError;
+
+    fn try_from(w: DepositEndorsementWire) -> Result<Self, Self::Error> {
+        if w.recipient_key_version < 1 {
+            return Err(ProtocolError::Range("recipient_key_version"));
+        }
+        if w.endorser_key_version < 1 {
+            return Err(ProtocolError::Range("endorser_key_version"));
+        }
+        let enc = decode_b64url(&w.enc, "enc")?;
+        if enc.len() != X25519_KEY_LEN {
+            return Err(ProtocolError::Length("enc"));
+        }
+        let sealed_public_key = decode_b64url(&w.sealed_public_key, "sealed_public_key")?;
+        if sealed_public_key.len() != ENDORSEMENT_SEALED_LEN {
+            return Err(ProtocolError::Length("sealed_public_key"));
+        }
+        Ok(Self {
+            recipient_id: parse_canonical_uuid(&w.recipient_id, "recipient_id")?,
+            recipient_key_version: w.recipient_key_version,
+            endorser_id: parse_canonical_uuid(&w.endorser_id, "endorser_id")?,
+            endorser_key_version: w.endorser_key_version,
+            enc,
+            sealed_public_key,
+        })
+    }
+}
+
+impl From<&DepositEndorsement> for DepositEndorsementWire {
+    fn from(e: &DepositEndorsement) -> Self {
+        Self {
+            recipient_id: e.recipient_id.hyphenated().to_string(),
+            recipient_key_version: e.recipient_key_version,
+            endorser_id: e.endorser_id.hyphenated().to_string(),
+            endorser_key_version: e.endorser_key_version,
+            enc: encode_b64url(&e.enc),
+            sealed_public_key: encode_b64url(&e.sealed_public_key),
+        }
+    }
+}
+
+/// Who endorses which deposit key to whom; the inputs of an endorsement's HPKE info.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndorsementContext {
+    pub crypto_version: u32,
+    pub workspace_id: Uuid,
+    pub environment_id: Uuid,
+    pub deposit_key_version: i32,
+    pub endorser_id: Uuid,
+    pub endorser_key_version: i32,
+    pub recipient_id: Uuid,
+    pub recipient_key_version: i32,
+}
+
+/// HPKE `info` of a deposit-key endorsement: RFC 8785 JSON, keys sorted.
+pub fn deposit_endorsement_info(c: &EndorsementContext) -> Vec<u8> {
+    format!(
+        concat!(
+            "{{\"crypto_version\":{},\"deposit_key_version\":{},\"endorser_id\":\"{}\",",
+            "\"endorser_key_version\":{},\"environment_id\":\"{}\",",
+            "\"purpose\":\"oqalis-deposit-key-endorsement\",\"recipient_id\":\"{}\",",
+            "\"recipient_key_version\":{},\"workspace_id\":\"{}\"}}"
+        ),
+        c.crypto_version,
+        c.deposit_key_version,
+        c.endorser_id.hyphenated(),
+        c.endorser_key_version,
+        c.environment_id.hyphenated(),
+        c.recipient_id.hyphenated(),
+        c.recipient_key_version,
+        c.workspace_id.hyphenated(),
+    )
+    .into_bytes()
+}
+
+/// How long a pending update may be opened after it was sealed (deposit v2).
+pub const UPDATE_TTL_SECS: i64 = 30 * 24 * 60 * 60;
+/// Clock difference tolerated between depositor and opener.
+pub const UPDATE_CLOCK_SKEW_SECS: i64 = 10 * 60;
+/// Entries kept in a document's `applied_updates`.
+pub const MAX_APPLIED_UPDATES: usize = 1_000;
+
+/// HPKE `info` of a deposit-v2 update: as [`pending_update_info`] plus the
+/// depositor's `created_at`, keys sorted.
+pub fn pending_update_info_v2(c: &UpdateContext, created_at: i64) -> Vec<u8> {
+    format!(
+        concat!(
+            "{{\"created_at\":{},\"crypto_version\":{},\"deposit_key_version\":{},",
+            "\"environment_id\":\"{}\",\"project_id\":\"{}\",",
+            "\"purpose\":\"oqalis-pending-update\",\"sender_key_version\":{},",
+            "\"sender_user_id\":\"{}\",\"update_id\":\"{}\",\"workspace_id\":\"{}\"}}"
+        ),
+        created_at,
+        c.crypto_version,
+        c.deposit_key_version,
+        c.environment_id.hyphenated(),
+        c.project_id.hyphenated(),
+        c.sender_key_version,
+        c.sender_user_id.hyphenated(),
+        c.update_id.hyphenated(),
+        c.workspace_id.hyphenated(),
+    )
+    .into_bytes()
+}
+
+/// Whether an update sealed at `created_at` may still be opened at `now`.
+pub fn update_is_fresh(created_at: i64, now: i64) -> bool {
+    created_at <= now + UPDATE_CLOCK_SKEW_SECS && now - created_at <= UPDATE_TTL_SECS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +392,7 @@ mod tests {
             sender_key_version: 1,
             enc: encode_b64url(&[3; 32]),
             ciphertext: encode_b64url(&[4; 40]),
+            created_at: None,
         }
     }
 

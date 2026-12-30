@@ -79,13 +79,18 @@ impl RecoveryKey {
         let mut raw = Zeroizing::new(Vec::with_capacity(KEY_LEN + CHECKSUM_LEN));
         raw.extend_from_slice(self.0.as_ref());
         raw.extend_from_slice(&checksum(self.0.as_ref()));
-        Zeroizing::new(format!("{RECOVERY_PREFIX}{}", encode_b64url(&raw)))
+        let body = Zeroizing::new(encode_b64url(&raw));
+        let mut text = Zeroizing::new(String::with_capacity(RECOVERY_PREFIX.len() + body.len()));
+        text.push_str(RECOVERY_PREFIX);
+        text.push_str(&body);
+        text
     }
 
     /// Parses the text form. Spaces are ignored so the key can be shown in groups.
     pub fn parse(text: &str) -> Result<Self, RecoveryKeyError> {
-        let compact: Zeroizing<String> =
-            Zeroizing::new(text.chars().filter(|c| *c != ' ').collect());
+        // Sized up front so the text is never left behind by a reallocation.
+        let mut compact = Zeroizing::new(String::with_capacity(text.len()));
+        compact.extend(text.chars().filter(|c| *c != ' '));
         let body = compact
             .strip_prefix(RECOVERY_PREFIX)
             .ok_or(RecoveryKeyError::Format)?;

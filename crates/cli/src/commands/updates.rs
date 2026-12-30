@@ -5,19 +5,23 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
-use oqalis_crypto::{UpdateSender, create_deposit_key, deposit_fingerprint, open_update};
+use oqalis_crypto::{
+    UpdateError, UpdateSender, create_deposit_key, deposit_fingerprint, open_update,
+    open_update_v2, verify_deposit_key,
+};
 use oqalis_document::parse_update;
 use oqalis_protocol::{DepositKey, DepositKeyWire, PendingUpdate};
 use uuid::Uuid;
 
 use crate::Ctx;
 use crate::commands::auth::sign_in;
-use crate::commands::keys::{Access, Trust, unlock};
+use crate::commands::keys::{Access, Trust, endorse_all, unlock};
 use crate::commands::run::is_loader_variable;
-use crate::commands::sync::{Remote, linked, push_document};
+use crate::commands::sync::{Remote, Seal, linked, push_document, unix_now};
 use crate::error::CliError;
 use crate::link::Linked;
 use crate::prompt;
+use crate::store::AppliedUpdates;
 
 /// The server limits one "applied" request to this many updates.
 const MAX_APPLIED: usize = 100;
@@ -74,16 +78,44 @@ pub(super) fn merge(
         return Ok(head);
     }
 
+    if pending.len() > MAX_APPLIED {
+        eprintln!(
+            "note: {} updates wait; this pull handles the first {MAX_APPLIED}, run `oqalis pull` again for the rest.",
+            pending.len()
+        );
+    }
+    // The server decides what it lists as pending. An update this device
+    // already merged is a replay and would bring an old value back.
+    let mut merged_before = AppliedUpdates::load()?;
+
+    let now = unix_now();
+
     let mut doc = head.document.clone();
     let mut applied: Vec<Uuid> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut review: Vec<String> = Vec::new();
+    // Sealed by a client that does not yet state when: nothing limits how
+    // long such an update could be kept and offered again.
+    let mut undated = false;
     let mut trust = Trust::new(ctx, token, linked.link.workspace_id)?;
     for item in pending.into_iter().take(MAX_APPLIED) {
         let id = item.id;
         let sender_id = item.created_by;
         let sender_name = trust.label(sender_id);
         let outcome: Result<_, String> = (|| {
+            // The snapshot itself lists what was merged into it, so this
+            // holds on every device; this device's own record backs it up.
+            if head.document.has_applied(id) {
+                return Err(
+                    "it was already merged into this environment; the server lists it again"
+                        .to_owned(),
+                );
+            }
+            if merged_before.contains(environment_id, id) {
+                return Err(
+                    "this device already merged it once; the server lists it again".to_owned(),
+                );
+            }
             let update =
                 PendingUpdate::try_from(item.update).map_err(|_| "malformed".to_owned())?;
             let version = update.deposit_key_version;
@@ -110,13 +142,22 @@ pub(super) fn merge(
                 key_version: update.sender_key_version,
                 public_key: &sender_key,
             };
-            let plaintext = open_update(key, deposit, &linked.location(), &sender, &update)
-                .map_err(|e| {
-                    format!(
-                        "not sealed by {sender_name}, or changed since ({})",
-                        e.code()
-                    )
-                })?;
+            // An update that names when it was sealed is opened with that
+            // time checked: too old, or dated ahead, and it stays closed.
+            let opened = match update.created_at {
+                Some(_) => open_update_v2(key, deposit, &linked.location(), &sender, &update, now),
+                None => open_update(key, deposit, &linked.location(), &sender, &update),
+            };
+            let plaintext = opened.map_err(|e| match e {
+                UpdateError::Expired => {
+                    "it is older than 30 days, or dated in the future; set the value again"
+                        .to_owned()
+                }
+                e => format!(
+                    "not sealed by {sender_name}, or changed since ({})",
+                    e.code()
+                ),
+            })?;
             if trust.can_write(sender_id, environment_id) == Some(false) {
                 eprintln!(
                     "{sender_name} set an update but can no longer write to this environment."
@@ -127,10 +168,11 @@ pub(super) fn merge(
             }
             let entries = parse_update(&plaintext).map_err(|e| e.code().to_owned())?;
             let merged = doc.apply_update(&entries).map_err(|e| e.to_string())?;
-            Ok((merged, entries))
+            Ok((merged, entries, update.created_at.is_some()))
         })();
         match outcome {
-            Ok((merged, entries)) => {
+            Ok((merged, entries, dated)) => {
+                undated |= !dated;
                 doc = merged;
                 applied.push(id);
                 for e in entries {
@@ -172,10 +214,17 @@ pub(super) fn merge(
         eprintln!("{line}");
     }
     eprintln!("Each was sealed with the key of the member named next to it.");
+    if undated {
+        eprintln!(
+            "At least one does not say when it was set (an older dashboard). Agree only if these \
+             are values that were set recently: an old one could be offered again."
+        );
+    }
     if !prompt::confirm("Merge these into a new snapshot?")? {
         eprintln!("Left pending; they can be discarded in the dashboard.");
         return Ok(head);
     }
+    doc.record_applied(&applied, now);
 
     let pushed = match push_document(
         ctx,
@@ -197,12 +246,17 @@ pub(super) fn merge(
         }
         Err(e) => return Err(e),
     };
+    merged_before.add(environment_id, &applied);
+    if let Err(e) = merged_before.save() {
+        eprintln!("warning: could not record the merged updates on this device ({e})");
+    }
     if let Err(e) =
         ctx.api
             .mark_updates_applied(token, environment_id, pushed.snapshot.id, &applied)
     {
         eprintln!(
-            "warning: merged, but could not mark the updates as applied ({}); they will be offered again",
+            "warning: merged, but could not mark the updates as applied ({}); this device will not merge them twice, \
+             so discard them in the dashboard if they stay listed",
             CliError::from(e)
         );
     }
@@ -216,6 +270,7 @@ pub(super) fn merge(
         snapshot_id: pushed.snapshot.id,
         revision: pushed.snapshot.revision,
         parent_id: Some(head.snapshot_id),
+        seal: Seal::of(&pushed.snapshot.envelope),
         document: doc,
     })
 }
@@ -226,11 +281,37 @@ pub fn status(ctx: &Ctx) -> Result<(), CliError> {
     let linked = linked(ctx)?;
     let token = ctx.token()?;
     match deposit_key(ctx, &token, &linked, None)? {
-        Some(key) => println!(
-            "deposit key: version {}, fingerprint {} (compare with the dashboard form)",
-            key.version,
-            deposit_fingerprint(&key.public_key)
-        ),
+        // The server supplied this key. Its fingerprint means something only
+        // once the environment key shows that a member created it.
+        Some(key) => {
+            let checked = unlock(ctx, &token, &linked).and_then(|access| {
+                let env_key = access.keys.get(key.env_key_version)?;
+                verify_deposit_key(env_key, &key).map_err(|e| {
+                    CliError::msg(format!(
+                        "the server's deposit key was not created with this environment's key ({}); \
+                         do not type values into the dashboard form",
+                        e.code()
+                    ))
+                })?;
+                Ok(access.keys.key_version)
+            });
+            match checked {
+                Ok(current) if key.env_key_version < current => println!(
+                    "deposit key: version {}, wrapped under environment key version {} that was replaced since; \
+                     run `oqalis updates enable --rotate` before values are set in the dashboard",
+                    key.version, key.env_key_version
+                ),
+                Ok(_) => println!(
+                    "deposit key: version {}, fingerprint {} (compare with the dashboard form)",
+                    key.version,
+                    deposit_fingerprint(&key.public_key)
+                ),
+                Err(e) => println!(
+                    "deposit key: version {}, NOT VERIFIED on this device: {e}",
+                    key.version
+                ),
+            }
+        }
         None => println!("deposit key: none (run `oqalis updates enable`)"),
     }
     let pending = ctx
@@ -252,14 +333,33 @@ pub fn status(ctx: &Ctx) -> Result<(), CliError> {
 pub fn enable(ctx: &Ctx, email: Option<String>, rotate: bool) -> Result<(), CliError> {
     let linked = linked(ctx)?;
     let token = ctx.token()?;
-    let mut access = unlock(ctx, &token, &linked)?;
+    let access = unlock(ctx, &token, &linked)?;
     let name = format!("{}/{}", linked.link.project, linked.link.environment);
     let existing = deposit_key(ctx, &token, &linked, None)?;
-    let env_key = access.keys.for_writing(ctx, &token, &access.me, &name)?;
+    // A deposit key never brings a new environment key with it: that happens
+    // on a push, together with the re-sealed head.
+    if access.keys.key_version == 0 || access.keys.rotation_due {
+        return Err(CliError::msg(format!(
+            "{name} needs {} first; run `oqalis push`, then this command again",
+            if access.keys.key_version == 0 {
+                "its first snapshot"
+            } else {
+                "a new key, because someone lost access to it"
+            }
+        )));
+    }
+    let env_key = access.keys.current()?;
     if let Some(key) = &existing
         && key.env_key_version == env_key.version()
         && !rotate
     {
+        verify_deposit_key(env_key, key).map_err(|e| {
+            CliError::msg(format!(
+                "the server's deposit key was not created with this environment's key ({}); \
+                 run `oqalis updates enable --rotate` to replace it",
+                e.code()
+            ))
+        })?;
         eprintln!(
             "Updates from the dashboard are already enabled for {name}. Fingerprint: {}",
             deposit_fingerprint(&key.public_key)
@@ -267,20 +367,51 @@ pub fn enable(ctx: &Ctx, email: Option<String>, rotate: bool) -> Result<(), CliE
         return Ok(());
     }
 
-    let version = existing.as_ref().map_or(1, |k| k.version + 1);
+    let version = match &existing {
+        Some(k) => k
+            .version
+            .checked_add(1)
+            .ok_or_else(|| CliError::msg("the server reports an impossible deposit key version"))?,
+        None => 1,
+    };
     let key = create_deposit_key(env_key, version).map_err(|e| CliError::msg(e.to_string()))?;
     let email = match email.or_else(|| ctx.config.email.clone()) {
         Some(e) => e,
         None => prompt::line("Email: ")?,
     };
     eprintln!("Setting the deposit key needs a fresh sign-in.");
+    // Everyone who reaches the environment learns the new key from this
+    // user's own key pair, not from the server.
+    let endorsements = endorse_all(
+        ctx,
+        &token,
+        &access.me,
+        linked.link.workspace_id,
+        linked.link.environment_id,
+        &key,
+    )?;
+    if endorsements.is_none() {
+        eprintln!(
+            "note: this token cannot list the members, so the deposit key goes out without \
+             endorsements; run this command once from a device signed in with `oqalis login`."
+        );
+    }
     let session = sign_in(ctx, &email)?;
-    ctx.api.put_deposit_key(
+    match ctx.api.put_deposit_key(
         session.token(),
         linked.link.environment_id,
         existing.as_ref().map(|k| k.version),
         &DepositKeyWire::from(&key),
-    )?;
+        endorsements.as_deref(),
+    ) {
+        Ok(()) => {}
+        Err(e) if e.code() == Some("deposit_endorsement_set_mismatch") => {
+            return Err(CliError::msg(
+                "the member list changed while enabling updates; run the command again",
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    }
     eprintln!(
         "The dashboard can now set values for {name} without reading any. Fingerprint: {}",
         deposit_fingerprint(&key.public_key)

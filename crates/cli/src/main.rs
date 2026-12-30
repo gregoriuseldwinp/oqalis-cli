@@ -151,6 +151,11 @@ enum Command {
         #[command(subcommand)]
         command: Option<KeysCommand>,
     },
+    /// The signed membership: who belongs to the workspace and reaches what.
+    Roster {
+        #[command(subcommand)]
+        command: Option<RosterCommand>,
+    },
     /// Values set in the dashboard without reading any (write-only updates).
     Updates {
         #[command(subcommand)]
@@ -174,6 +179,16 @@ enum KeysCommand {
     /// Give environment keys you hold to members who were granted access.
     Deliver {
         /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum RosterCommand {
+    /// Sign the membership, or the changes since it was last signed (owners and admins).
+    Sign {
+        /// Sign without asking; for scripts.
         #[arg(long)]
         yes: bool,
     },
@@ -343,6 +358,10 @@ fn run(cli: Cli) -> Result<ExitCode, CliError> {
             Some(KeysCommand::Forget { email }) => commands::keys::forget(&ctx, &email),
             Some(KeysCommand::Export) => commands::keys::export(&ctx),
             Some(KeysCommand::Deliver { yes }) => commands::keys::deliver(&ctx, yes),
+        },
+        Command::Roster { command } => match command {
+            None => commands::roster::status(&ctx),
+            Some(RosterCommand::Sign { yes }) => commands::roster::sign(&ctx, yes),
         },
         Command::Updates { command } => match command {
             None => commands::updates::status(&ctx),

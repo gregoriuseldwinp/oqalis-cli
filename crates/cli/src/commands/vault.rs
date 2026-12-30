@@ -5,12 +5,12 @@
 use std::time::{Duration, Instant};
 
 use oqalis_crypto::{
-    LinkRequest, RecoveryKey, RecoveryKeyError, VaultKey, link_nonce, seal_link, unwrap_vault_key,
-    wrap_vault_key,
+    LinkApprover, LinkRequest, RecoveryKey, RecoveryKeyError, VaultKey, link_nonce,
+    unwrap_vault_key, wrap_vault_key,
 };
 use oqalis_protocol::{
     VaultEnvelope, VaultEnvelopeWire, decode_b64url, encode_b64url, key_fingerprint,
-    link_commitment, link_sas,
+    link_commitment,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -93,7 +93,7 @@ pub fn init(ctx: &mut Ctx, email: Option<String>) -> Result<(), CliError> {
         return Err(e.into());
     }
     // The key pair other members seal environment keys to.
-    create_user_key(ctx, session.token(), &vault_key)?;
+    create_user_key(ctx, session.token(), me, &vault_key)?;
     drop(session);
 
     if ctx.config.email.is_none() {
@@ -139,7 +139,8 @@ fn finish_unlock(ctx: &Ctx, token: &str, vault: &VaultKey) -> Result<(), CliErro
     };
     eprintln!("Your account has no key pair yet. Creating it needs a fresh sign-in.");
     let session = sign_in(ctx, &email)?;
-    create_user_key(ctx, session.token(), vault)
+    let me = ctx.api.me(session.token())?.id;
+    create_user_key(ctx, session.token(), me, vault)
 }
 
 pub fn recover(ctx: &Ctx) -> Result<(), CliError> {
@@ -205,8 +206,10 @@ pub fn status(ctx: &Ctx) -> Result<(), CliError> {
         .into_iter()
         .max_by_key(|k| k.version);
     match newest.and_then(|k| Some((k.version, decode_b64url(&k.public_key, "public_key").ok()?))) {
+        // Not checked against the vault key here, so not for teammates to compare.
         Some((version, public)) => println!(
-            "key pair:    version {version}, fingerprint {}",
+            "key pair:    version {version}, fingerprint {} as the server lists it \
+             (`oqalis keys` shows the verified one to give to teammates)",
             key_fingerprint(&public)
         ),
         None => println!("key pair:    none yet (run `oqalis keys init`)"),
@@ -294,13 +297,34 @@ pub fn link(ctx: &Ctx) -> Result<(), CliError> {
             "reveal",
             &serde_json::json!({ "public_key": encode_b64url(request.public_key()) }),
         )?;
+        // The approver's one-time key arrived with its nonce, before this
+        // device revealed its own key. The code covers both, and the vault
+        // key opens only if the holder of that one-time key sealed it.
+        let approver_key: Option<[u8; 32]> = match link.approver_public_key.as_deref() {
+            Some(encoded) => Some(
+                link_bytes(Some(encoded), oqalis_protocol::LINK_APPROVER_KEY_LEN)?
+                    .try_into()
+                    .map_err(|_| CliError::msg("the server returned a malformed vault link"))?,
+            ),
+            None => None,
+        };
+        let code = match &approver_key {
+            Some(a) => request.sas_v3(id, &nonce, a),
+            None => {
+                eprintln!(
+                    "warning: the approving device uses the older link, which a dishonest server could \
+                     interfere with after you approve. Update it, or use `oqalis vault recover` instead."
+                );
+                request.sas(id, &nonce)
+            }
+        };
         eprintln!(
             "\nCode: {}\n\nThe other device shows a code too. Confirm THERE only if both are the same.",
-            spaced(&request.sas(id, &nonce))
+            spaced(&code)
         );
         let link = wait_for_link(ctx, &token, id, |l| l.sealed_key.is_some())?;
-        // Anyone can seal to our public key. Only the person who saw the same
-        // code on the device they approved on can say this key came from it.
+        // Only the person who saw the same code on the device they approved
+        // on can say this key came from it.
         if !prompt::confirm(
             "Did your other device show the same code, and did you approve it there?",
         )? {
@@ -311,9 +335,13 @@ pub fn link(ctx: &Ctx) -> Result<(), CliError> {
             .ok_or_else(|| CliError::msg("the server returned a malformed vault link"))?;
         let enc = link_bytes(link.enc.as_deref(), 32)?;
         let sealed = link_bytes(link.sealed_key.as_deref(), oqalis_protocol::LINK_SEALED_LEN)?;
-        let vault_key = request.open(me, id, version, &enc, &sealed).map_err(|_| {
-            CliError::msg("the received key failed verification; nothing was stored")
-        })?;
+        let vault_key = request
+            .open(me, id, version, approver_key.as_ref(), &enc, &sealed)
+            .map_err(|_| {
+                CliError::msg(
+                    "the received key was not sealed by the device whose code you compared; nothing was stored",
+                )
+            })?;
         // It must be the key that wraps this account's key pairs.
         let pairs = open_user_keys(&vault_key, ctx.api.user_keys(&token)?).map_err(|_| {
             CliError::msg("the received key does not open this account's keys; nothing was stored")
@@ -382,13 +410,18 @@ pub fn approve(ctx: &Ctx) -> Result<(), CliError> {
     }
 
     let result = (|| {
-        // The nonce is chosen only now, after the new device committed to its key.
+        // The nonce and this device's one-time key are chosen only now,
+        // after the new device committed to its key.
         let nonce = link_nonce().map_err(|e| CliError::msg(e.to_string()))?;
+        let approver = LinkApprover::generate().map_err(|e| CliError::msg(e.to_string()))?;
         ctx.api.vault_link_step(
             &token,
             id,
             "nonce",
-            &serde_json::json!({ "approver_nonce": encode_b64url(&nonce) }),
+            &serde_json::json!({
+                "approver_nonce": encode_b64url(&nonce),
+                "approver_public_key": encode_b64url(approver.public_key()),
+            }),
         )?;
         let revealed = wait_for_link(ctx, &token, id, |l| l.public_key.is_some())?;
         let public: [u8; 32] = link_bytes(revealed.public_key.as_deref(), 32)?
@@ -400,13 +433,14 @@ pub fn approve(ctx: &Ctx) -> Result<(), CliError> {
                 "the new device's key does not match what it committed to; refusing to link",
             ));
         }
-        eprintln!("\nCode: {}\n", spaced(&link_sas(id, &public, &nonce)));
+        eprintln!("\nCode: {}\n", spaced(&approver.sas(id, &public, &nonce)));
         if !prompt::confirm("Does the new device show exactly this code?")? {
             return Err(CliError::msg(
                 "codes differ; nothing was sent. Do not retry on this network without checking why.",
             ));
         }
-        let (enc, sealed) = seal_link(&vault, &public, me, id, vault_version)
+        let (enc, sealed) = approver
+            .seal(&vault, &public, me, id, vault_version)
             .map_err(|e| CliError::msg(e.to_string()))?;
         ctx.api.vault_link_step(
             &token,

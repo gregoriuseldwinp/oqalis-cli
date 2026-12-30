@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use oqalis_protocol::{MAX_PLAINTEXT_LEN, decode_b64url, encode_b64url};
+use oqalis_protocol::{
+    MAX_APPLIED_UPDATES, MAX_PLAINTEXT_LEN, UPDATE_CLOCK_SKEW_SECS, UPDATE_TTL_SECS, decode_b64url,
+    encode_b64url,
+};
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -15,8 +18,18 @@ use crate::dotenv::{self, ParseError};
 use crate::edit::{self, Edit, EditError};
 use crate::strict_json::Strict;
 
-/// The inner `schema_version` this crate reads and writes.
-pub const SCHEMA_VERSION: u32 = 1;
+/// The inner `schema_version` this crate writes. Version 1, which has no
+/// `applied_updates`, is still read.
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// An update from the dashboard that was merged into, or discarded from,
+/// this document's history, and when (Unix seconds). A client refuses an
+/// update whose id is listed, so the server cannot have one merged twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedUpdate {
+    pub id: Uuid,
+    pub at: i64,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct DocumentEntry {
@@ -45,6 +58,8 @@ impl fmt::Debug for DocumentEntry {
 pub struct Document {
     source: Zeroizing<Vec<u8>>,
     entries: Vec<DocumentEntry>,
+    /// Sorted by id, without repeats.
+    applied_updates: Vec<AppliedUpdate>,
 }
 
 impl fmt::Debug for Document {
@@ -52,6 +67,7 @@ impl fmt::Debug for Document {
         f.debug_struct("Document")
             .field("source_len", &self.source.len())
             .field("entries", &self.entries)
+            .field("applied_updates", &self.applied_updates.len())
             .finish()
     }
 }
@@ -108,6 +124,50 @@ impl Document {
 
     pub fn entries(&self) -> &[DocumentEntry] {
         &self.entries
+    }
+
+    /// Updates already merged or discarded, sorted by id.
+    pub fn applied_updates(&self) -> &[AppliedUpdate] {
+        &self.applied_updates
+    }
+
+    pub fn has_applied(&self, update_id: Uuid) -> bool {
+        self.applied_updates
+            .binary_search_by_key(&update_id, |a| a.id)
+            .is_ok()
+    }
+
+    /// Drops entries older than updates stay valid. One dated further ahead
+    /// than clocks may differ is not a real merge time and goes too, so a
+    /// writer cannot park entries that never expire. Done before every write.
+    pub fn prune_applied(&mut self, now: i64) {
+        self.applied_updates.retain(|a| {
+            now.saturating_sub(a.at) <= UPDATE_TTL_SECS
+                && a.at <= now.saturating_add(UPDATE_CLOCK_SKEW_SECS)
+        });
+    }
+
+    /// Records updates as applied at `now` and drops entries older than
+    /// updates stay valid: an update that old is refused for its age anyway.
+    /// The oldest go first if the list would still be too long.
+    pub fn record_applied(&mut self, update_ids: &[Uuid], now: i64) {
+        self.prune_applied(now);
+        for id in update_ids {
+            if let Err(position) = self.applied_updates.binary_search_by_key(id, |a| a.id) {
+                self.applied_updates
+                    .insert(position, AppliedUpdate { id: *id, at: now });
+            }
+        }
+        while self.applied_updates.len() > MAX_APPLIED_UPDATES {
+            let oldest = self
+                .applied_updates
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, a)| a.at)
+                .map(|(i, _)| i)
+                .expect("the list is not empty");
+            self.applied_updates.remove(oldest);
+        }
     }
 
     /// Names that occur more than once in the file.
@@ -172,7 +232,14 @@ impl Document {
             })
             .collect();
         Ok(Imported {
-            document: Document { source, entries },
+            document: Document {
+                source,
+                entries,
+                // The file is new; what was merged before stays merged.
+                applied_updates: previous
+                    .map(|p| p.applied_updates.clone())
+                    .unwrap_or_default(),
+            },
             needs_confirmation,
         })
     }
@@ -212,7 +279,11 @@ impl Document {
                 source_span: e.source_span,
             })
             .collect();
-        Ok(Document { source, entries })
+        Ok(Document {
+            source,
+            entries,
+            applied_updates: self.applied_updates.clone(),
+        })
     }
 
     /// RFC 8785 canonical JSON (sorted keys, no whitespace, minimal escaping).
@@ -222,8 +293,14 @@ impl Document {
     pub fn to_plaintext(&self) -> Result<Zeroizing<Vec<u8>>, DocumentTooLarge> {
         #[derive(Serialize)]
         struct Root<'a> {
+            applied_updates: Vec<Applied>,
             document: Inner<'a>,
             schema_version: u32,
+        }
+        #[derive(Serialize)]
+        struct Applied {
+            at: i64,
+            id: String,
         }
         #[derive(Serialize)]
         struct Inner<'a> {
@@ -243,6 +320,14 @@ impl Document {
 
         let source_b64url = Zeroizing::new(encode_b64url(&self.source));
         let root = Root {
+            applied_updates: self
+                .applied_updates
+                .iter()
+                .map(|a| Applied {
+                    at: a.at,
+                    id: a.id.hyphenated().to_string(),
+                })
+                .collect(),
             document: Inner {
                 entries: self
                     .entries
@@ -297,6 +382,7 @@ impl Document {
         }
         Ok(Document {
             source,
+            applied_updates: shaped.applied_updates,
             entries: shaped
                 .entries
                 .into_iter()
@@ -314,6 +400,7 @@ impl Document {
 
 struct Shaped<'a> {
     schema_version: u64,
+    applied_updates: Vec<AppliedUpdate>,
     source_b64url: &'a str,
     entries: Vec<ShapedEntry<'a>>,
 }
@@ -329,11 +416,39 @@ struct ShapedEntry<'a> {
 /// `payload-schema-v1.json`, checked by hand: exact key sets (no unknown or
 /// missing fields), constant values, patterns and integer types.
 fn check_schema(root: &Value) -> Option<Shaped<'_>> {
-    let root = exact_object(root, &["document", "schema_version"])?;
+    // Version 1 has no `applied_updates`; version 2 always has it.
+    let (root, applied_updates) = match root.get("schema_version")?.as_u64()? {
+        1 => (
+            exact_object(root, &["document", "schema_version"])?,
+            Vec::new(),
+        ),
+        2 => {
+            let root = exact_object(root, &["applied_updates", "document", "schema_version"])?;
+            let listed = root["applied_updates"].as_array()?;
+            if listed.len() > MAX_APPLIED_UPDATES {
+                return None;
+            }
+            let applied = listed
+                .iter()
+                .map(|v| {
+                    let a = exact_object(v, &["at", "id"])?;
+                    let id = a["id"].as_str()?;
+                    let parsed = Uuid::parse_str(id).ok()?;
+                    // Lowercase hyphenated only, as everywhere else.
+                    (parsed.hyphenated().to_string() == id).then_some(AppliedUpdate {
+                        id: parsed,
+                        at: i64::try_from(a["at"].as_u64()?).ok()?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            if !applied.windows(2).all(|w| w[0].id < w[1].id) {
+                return None;
+            }
+            (root, applied)
+        }
+        _ => return None,
+    };
     let schema_version = root["schema_version"].as_u64()?;
-    if schema_version != u64::from(SCHEMA_VERSION) {
-        return None;
-    }
     let doc = exact_object(&root["document"], &["entries", "format", "source_b64url"])?;
     if doc["format"].as_str()? != "dotenv" {
         return None;
@@ -352,6 +467,7 @@ fn check_schema(root: &Value) -> Option<Shaped<'_>> {
         .collect::<Option<Vec<_>>>()?;
     Some(Shaped {
         schema_version,
+        applied_updates,
         source_b64url,
         entries,
     })

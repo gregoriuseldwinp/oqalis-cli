@@ -22,6 +22,7 @@ import os
 import struct
 import sys
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.keywrap import aes_key_wrap
@@ -234,6 +235,61 @@ def link_sas(link_id: str, pk: bytes, nonce: bytes) -> str:
     return "%06d" % (int.from_bytes(d[:4], "big") % 1_000_000)
 
 
+# ------------------------------------------------- revision 2027-01 builders
+
+UPDATE_TTL_SECS = 30 * 24 * 60 * 60
+UPDATE_CLOCK_SKEW_SECS = 10 * 60
+
+
+def signing_fingerprint(pk: bytes) -> str:
+    d = hashlib.sha256(b"oqalis-signing-key-v1/fingerprint\0" + pk).digest()[:16]
+    return " ".join(d[i:i + 2].hex() for i in range(0, 16, 2))
+
+
+def signing_pk(seed: bytes) -> bytes:
+    return Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes_raw()
+
+
+def sign(seed: bytes, labelled: bytes) -> bytes:
+    """Ed25519 over bytes that already start with their purpose label."""
+    return Ed25519PrivateKey.from_private_bytes(seed).sign(labelled)
+
+
+def key_binding(user_id, user_key_version, user_pk: bytes, signing_key_version):
+    return jcs({"crypto_version": CRYPTO_VERSION, "purpose": "oqalis-key-binding",
+                "signing_key_version": signing_key_version, "user_id": user_id,
+                "user_key_version": user_key_version, "user_public_key": b64url(user_pk)})
+
+
+def signing_rotation(user_id, new_version, new_pk: bytes):
+    return jcs({"crypto_version": CRYPTO_VERSION, "new_public_key": b64url(new_pk),
+                "new_version": new_version, "user_id": user_id})
+
+
+def statement_hash(statement_json: bytes, signature: bytes) -> str:
+    return hashlib.sha256(b"oqalis-roster-v1\0" + statement_json + signature).hexdigest()
+
+
+def endorsement_info(ws, env_id, deposit_v, endorser, endorser_v, recipient, recipient_v):
+    return jcs({"crypto_version": CRYPTO_VERSION, "deposit_key_version": deposit_v, "endorser_id": endorser,
+                "endorser_key_version": endorser_v, "environment_id": env_id,
+                "purpose": "oqalis-deposit-key-endorsement", "recipient_id": recipient,
+                "recipient_key_version": recipient_v, "workspace_id": ws})
+
+
+def pending_update_info_v2(created_at, deposit_v, ws, project, env_id, update_id, sender_id, sender_v):
+    return jcs({"created_at": created_at, "crypto_version": CRYPTO_VERSION, "deposit_key_version": deposit_v,
+                "environment_id": env_id, "project_id": project, "purpose": "oqalis-pending-update",
+                "sender_key_version": sender_v, "sender_user_id": sender_id, "update_id": update_id,
+                "workspace_id": ws})
+
+
+def link_sas_v3(link_id: str, pk: bytes, nonce: bytes, approver_pk: bytes) -> str:
+    import uuid
+    d = hashlib.sha256(b"oqalis-vault-link-v3/sas\0" + uuid.UUID(link_id).bytes + pk + nonce + approver_pk).digest()
+    return "%06d" % (int.from_bytes(d[:4], "big") % 1_000_000)
+
+
 # ------------------------------------------------------------------ vectors
 
 IDS = {
@@ -403,7 +459,171 @@ def build():
         "vault_version": 1, "info_utf8": info.decode(), "ikm_e": b64url(ikm_e),
         "enc": b64url(enc), "sealed_key": b64url(sealed), "vault_key": b64url(vault_key),
     }
+    out["revision_2027_01"] = build_revision(owner_sk, member_sk, vault_key, member_vault, deposit_sk,
+                                             update_pt, device_sk, approver_nonce)
     return out
+
+
+def build_revision(owner_sk, member_sk, vault_key, member_vault, deposit_sk, update_pt, device_sk, approver_nonce):
+    """Cases added by docs/protocol/revision-2027-01.md. Everything above stays byte for byte as it was."""
+    r = {}
+    ws, env_id = IDS["workspace_id"], IDS["environment_id"]
+    owner, member = IDS["owner_id"], IDS["member_id"]
+    guest = "00000000-0000-4000-8000-000000000b03"
+    other_env = "00000000-0000-4000-8000-000000000a04"
+    r["ids"] = {"guest_id": guest, "other_environment_id": other_env}
+
+    # 1. Signing keys: an Ed25519 seed wrapped under the vault key.
+    seeds = {"owner": fixed("signing-key/owner/v1", 32), "member": fixed("signing-key/member/v1", 32)}
+    r["signing_keys"] = [{
+        "user": who, "user_id": IDS[f"{who}_id"], "version": 1, "vault_key": b64url(vk),
+        "seed": b64url(seeds[who]), "public_key": b64url(signing_pk(seeds[who])),
+        "wrapped_private_key": b64url(aes_key_wrap(vk, seeds[who])),
+        "fingerprint": signing_fingerprint(signing_pk(seeds[who])),
+    } for who, vk in (("owner", vault_key), ("member", member_vault))]
+
+    # 1.1 Key binding: the signing key signs the X25519 user key.
+    bindings = []
+    for who, sk in (("owner", owner_sk), ("member", member_sk)):
+        message = key_binding(IDS[f"{who}_id"], 1, pk_bytes(sk), 1)
+        bindings.append({
+            "user_id": IDS[f"{who}_id"], "user_key_version": 1, "user_public_key": b64url(pk_bytes(sk)),
+            "signing_key_version": 1, "signing_public_key": b64url(signing_pk(seeds[who])),
+            "message_utf8": message.decode(),
+            "binding_signature": b64url(sign(seeds[who], b"oqalis-key-binding-v1\0" + message)),
+        })
+    r["key_bindings"] = bindings
+    # The member's signature presented for the owner's key, and a roster-labelled signature reused as a binding.
+    owner_message = key_binding(owner, 1, pk_bytes(owner_sk), 1)
+    r["negative_key_bindings"] = [
+        {"name": "signed_by_another_identity", "expected": "reject_signature", **{k: bindings[0][k] for k in (
+            "user_id", "user_key_version", "user_public_key", "signing_key_version", "signing_public_key")},
+         "binding_signature": b64url(sign(seeds["member"], b"oqalis-key-binding-v1\0" + owner_message))},
+        {"name": "signature_for_another_purpose", "expected": "reject_signature", **{k: bindings[0][k] for k in (
+            "user_id", "user_key_version", "user_public_key", "signing_key_version", "signing_public_key")},
+         "binding_signature": b64url(sign(seeds["owner"], b"oqalis-roster-v1\0" + owner_message))},
+    ]
+
+    # Signing-key rotation: the previous key vouches for the next one.
+    owner_v2 = fixed("signing-key/owner/v2", 32)
+    message = signing_rotation(owner, 2, signing_pk(owner_v2))
+    r["signing_rotation"] = {
+        "user_id": owner, "previous_public_key": b64url(signing_pk(seeds["owner"])), "new_version": 2,
+        "new_seed": b64url(owner_v2), "new_public_key": b64url(signing_pk(owner_v2)),
+        "message_utf8": message.decode(),
+        "previous_signature": b64url(sign(seeds["owner"], b"oqalis-signing-key-rotation-v1\0" + message)),
+    }
+
+    # 2. Roster: a genesis by the owner, then the admin admits a viewer to one environment.
+    def member_of(user_id, email, role, envs):
+        return {"user_id": user_id, "email": email, "role": role, "environment_ids": sorted(envs)}
+
+    def statement(seq, prev, kind, signer, **fields):
+        return {"crypto_version": CRYPTO_VERSION, "workspace_id": ws, "seq": seq, "prev": prev, "kind": kind,
+                "signer_id": signer, "signer_key_version": 1, "issued_at": 1_800_000_000 + seq, **fields}
+
+    def signed(stmt, seed):
+        text = jcs(stmt)
+        signature = sign(seed, b"oqalis-roster-v1\0" + text)
+        return {"statement_json": text.decode(), "signature": b64url(signature),
+                "hash": statement_hash(text, signature)}
+
+    genesis = signed(statement(1, "", "genesis", owner, members=sorted([
+        member_of(owner, "owner@example.test", "owner", []),
+        member_of(member, "member@example.test", "admin", []),
+    ], key=lambda m: m["user_id"])), seeds["owner"])
+    admit = signed(statement(2, genesis["hash"], "set_member", member,
+                             member=member_of(guest, "guest@example.test", "viewer", [env_id])), seeds["member"])
+    r["roster"] = {
+        "workspace_id": ws,
+        "signers": {owner: b64url(signing_pk(seeds["owner"])), member: b64url(signing_pk(seeds["member"]))},
+        "statements": [genesis, admit],
+        "reach": {env_id: sorted([owner, member, guest]),
+                  other_env: sorted([owner, member])},
+    }
+    tampered = dict(genesis, statement_json=genesis["statement_json"].replace('"role":"admin"', '"role":"owner"'))
+    assert tampered["statement_json"] != genesis["statement_json"]
+    r["roster"]["negative"] = [
+        # Each is offered as the statement after the two valid ones, except the first, which replaces statement 1.
+        {"name": "field_changed_after_signing", "expected": "reject_signature", "position": 1, **tampered},
+        {"name": "wrong_prev", "expected": "reject_stale", "position": 3,
+         **signed(statement(3, "0" * 64, "remove_member", owner, user_id=guest), seeds["owner"])},
+        {"name": "admin_promotes_to_admin", "expected": "reject_not_authorized", "position": 3,
+         **signed(statement(3, admit["hash"], "set_member", member,
+                            member=member_of(guest, "guest@example.test", "admin", [])), seeds["member"])},
+    ]
+
+    # 4. Deposit-key endorsement: the owner vouches for deposit key v1 to the member (auth mode).
+    deposit_pk = pk_bytes(deposit_sk)
+    info = endorsement_info(ws, env_id, 1, owner, 1, member, 1)
+    ikm_e = fixed("eph/endorsement", 32)
+    enc, sealed = seal(pk_bytes(member_sk), info, b"", deposit_pk, ikm_e, sk_s=owner_sk)
+    assert open_(enc, member_sk, info, b"", sealed, pk_s=pk_bytes(owner_sk)) == deposit_pk
+    for wrong_sk_r, wrong_pk_s in ((member_sk, pk_bytes(member_sk)), (owner_sk, pk_bytes(owner_sk)), (member_sk, None)):
+        try:
+            open_(enc, wrong_sk_r, info, b"", sealed, pk_s=wrong_pk_s)
+            raise SystemExit("endorsement opened with the wrong keys")
+        except SystemExit:
+            raise
+        except Exception:
+            pass
+    r["deposit_endorsement"] = {
+        "deposit_key_version": 1, "deposit_public_key": b64url(deposit_pk),
+        "info_utf8": info.decode(), "ikm_e": b64url(ikm_e),
+        # Opening with another endorser key (here the member's own), as another recipient, or in base mode fails.
+        "wrong_endorser_public_key": b64url(pk_bytes(member_sk)),
+        "endorsement": {"recipient_id": member, "recipient_key_version": 1, "endorser_id": owner,
+                        "endorser_key_version": 1, "enc": b64url(enc), "sealed_public_key": b64url(sealed)},
+    }
+
+    # 5. Deposit v2: the update of `deposit`, with the depositor's created_at in info.
+    created_at = 1_800_000_000
+    info = pending_update_info_v2(created_at, 1, ws, IDS["project_id"], env_id, IDS["update_id"], member, 1)
+    ikm_e = fixed("eph/update-v2", 32)
+    enc, ct = seal(deposit_pk, info, b"", update_pt, ikm_e, sk_s=member_sk)
+    assert open_(enc, deposit_sk, info, b"", ct, pk_s=pk_bytes(member_sk)) == update_pt
+    r["deposit_v2"] = {
+        "created_at": created_at, "info_utf8": info.decode(), "ikm_e": b64url(ikm_e),
+        "plaintext_utf8": update_pt.decode(), "sender_user_id": member,
+        "update": {"crypto_version": CRYPTO_VERSION, "algorithm": GRANT_ALGORITHM, "update_id": IDS["update_id"],
+                   "deposit_key_version": 1, "sender_key_version": 1, "created_at": created_at,
+                   "enc": b64url(enc), "ciphertext": b64url(ct)},
+        # A relabelled created_at fails authentication; outside these bounds the update is refused unopened.
+        "relabelled_created_at": created_at + 1,
+        "fresh_until": created_at + UPDATE_TTL_SECS, "expired_at": created_at + UPDATE_TTL_SECS + 1,
+        "earliest_now": created_at - UPDATE_CLOCK_SKEW_SECS, "too_early_now": created_at - UPDATE_CLOCK_SKEW_SECS - 1,
+    }
+
+    # 6. Vault link v3: the approver's one-time key is covered by the code and seals in auth mode.
+    approver_sk = derive_key_pair(fixed("link/approver", 32))
+    approver_pk = pk_bytes(approver_sk)
+    info = link_info(owner, IDS["link_id"], 1)
+    ikm_e = fixed("eph/link-v3", 32)
+    enc, sealed = seal(pk_bytes(device_sk), info, b"", vault_key, ikm_e, sk_s=approver_sk)
+    assert open_(enc, device_sk, info, b"", sealed, pk_s=approver_pk) == vault_key
+    for wrong in (None, pk_bytes(owner_sk)):
+        try:
+            open_(enc, device_sk, info, b"", sealed, pk_s=wrong)
+            raise SystemExit("link opened without the approver's key")
+        except SystemExit:
+            raise
+        except Exception:
+            pass
+    code = link_sas_v3(IDS["link_id"], pk_bytes(device_sk), approver_nonce, approver_pk)
+    r["vault_link_v3"] = {
+        # link_id, user_id, the new device's key pair, nonce, vault key and version are those of `vault_link`.
+        "approver_private_key": b64url(approver_sk.private_bytes_raw()), "approver_public_key": b64url(approver_pk),
+        "code": code,
+        # The same link with another approver key, as a server substituting its own would show.
+        "code_with_another_approver_key": link_sas_v3(IDS["link_id"], pk_bytes(device_sk), approver_nonce,
+                                                      pk_bytes(owner_sk)),
+        "v1_code": link_sas(IDS["link_id"], pk_bytes(device_sk), approver_nonce),
+        "info_utf8": info.decode(), "ikm_e": b64url(ikm_e), "enc": b64url(enc), "sealed_key": b64url(sealed),
+        # Opening needs the approver's key: another key, or none (base mode), fails; so does opening
+        # `vault_link`'s base-mode seal with it.
+        "wrong_approver_public_key": b64url(pk_bytes(owner_sk)),
+    }
+    return r
 
 
 def main():

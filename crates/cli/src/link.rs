@@ -116,7 +116,8 @@ pub fn write(dir: &Path, link: &Link) -> std::io::Result<PathBuf> {
     let path = dir.join(LINK_FILE);
     let mut bytes = serde_json::to_vec_pretty(link).map_err(std::io::Error::other)?;
     bytes.push(b'\n');
-    std::fs::write(&path, bytes)?;
+    // Replaces a planted symlink instead of writing through it.
+    crate::store::write_atomic(&path, &bytes)?;
     Ok(path)
 }
 

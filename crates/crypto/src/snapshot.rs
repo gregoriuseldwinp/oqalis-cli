@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 use crate::{EnvironmentKey, KEY_LEN, RngUnavailable, kw, random};
 
 /// The structured document schema this client writes (`payload-document-v1.md`).
-pub const PAYLOAD_SCHEMA_VERSION: u32 = 1;
+pub const PAYLOAD_SCHEMA_VERSION: u32 = 2;
 
 /// Where a snapshot belongs. Always built from what the client *asked for*,
 /// never from IDs echoed by the server.
@@ -99,7 +99,7 @@ pub fn seal_snapshot(
 ) -> Result<SnapshotEnvelope, SealError> {
     let dek = random::<KEY_LEN>()?;
     let nonce = random::<NONCE_LEN>()?;
-    seal_with(key, ctx, plaintext, &dek, &nonce)
+    seal_with(key, ctx, plaintext, PAYLOAD_SCHEMA_VERSION, &dek, &nonce)
 }
 
 /// Deterministic core of [`seal_snapshot`]. Only the vector tests pass fixed
@@ -108,6 +108,7 @@ pub(crate) fn seal_with(
     key: &EnvironmentKey,
     ctx: &SnapshotContext,
     plaintext: &[u8],
+    payload_schema_version: u32,
     dek: &[u8; KEY_LEN],
     nonce: &[u8; NONCE_LEN],
 ) -> Result<SnapshotEnvelope, SealError> {
@@ -123,7 +124,7 @@ pub(crate) fn seal_with(
 
     let aad = snapshot_aad(
         CRYPTO_VERSION,
-        PAYLOAD_SCHEMA_VERSION,
+        payload_schema_version,
         key.version(),
         ctx.workspace_id,
         ctx.project_id,
@@ -143,7 +144,7 @@ pub(crate) fn seal_with(
 
     Ok(SnapshotEnvelope {
         crypto_version: CRYPTO_VERSION,
-        payload_schema_version: PAYLOAD_SCHEMA_VERSION,
+        payload_schema_version,
         env_key_version: key.version(),
         snapshot_id: ctx.snapshot_id,
         parent_id: ctx.parent_id,

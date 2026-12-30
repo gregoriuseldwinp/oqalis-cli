@@ -191,11 +191,68 @@ pub struct VaultEnvelopeJson {
 #[derive(Deserialize)]
 pub struct UserKeyJson {
     pub key: UserKeyWire,
+    /// The owner's signing-key signature over this key, once bound.
+    #[serde(default)]
+    pub binding_signature: Option<String>,
+    #[serde(default)]
+    pub binding_signing_key_version: Option<i32>,
 }
 
 #[derive(Deserialize)]
 struct UserKeys {
     keys: Vec<UserKeyJson>,
+}
+
+/// One version of the caller's signing key: the Ed25519 public key and its
+/// seed wrapped under the vault key.
+#[derive(Deserialize)]
+pub struct SigningKeyJson {
+    pub version: i32,
+    pub public_key: String,
+    pub wrapped_private_key: String,
+}
+
+#[derive(Deserialize)]
+struct SigningKeys {
+    keys: Vec<SigningKeyJson>,
+}
+
+/// One roster statement as the server stores it, with its signature.
+#[derive(Deserialize)]
+pub struct RosterEntry {
+    /// The exact canonical string that was signed.
+    #[serde(default)]
+    pub statement_json: Option<String>,
+    /// The parsed form, from a core that does not send the string.
+    #[serde(default)]
+    pub statement: Option<oqalis_protocol::Statement>,
+    /// The signer's key as the server recorded it when the statement was
+    /// written, for a signer who has left since. Not trusted by itself.
+    #[serde(default)]
+    pub signer_public_key: Option<String>,
+    pub signature: String,
+}
+
+/// A member who can set values for an environment but has no endorsement of
+/// its deposit key yet, which the caller can give.
+#[derive(Deserialize)]
+pub struct EndorsementRequest {
+    pub environment_id: Uuid,
+    pub deposit_key_version: i32,
+    pub user_id: Uuid,
+    pub user_key_version: i32,
+}
+
+#[derive(Deserialize)]
+struct KindOnly {
+    #[serde(default)]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct RosterPage {
+    statements: Vec<RosterEntry>,
+    next_after: Option<i64>,
 }
 
 /// One version of a member's public key, as the server claims it. Clients pin
@@ -205,14 +262,23 @@ pub struct MemberKey {
     pub user_id: Uuid,
     pub version: i32,
     pub public_key: String,
+    /// For an X25519 key: its owner's signing-key signature over it, if bound.
+    #[serde(default)]
+    pub binding_signature: Option<String>,
+    #[serde(default)]
+    pub binding_signing_key_version: Option<i32>,
 }
 
+/// The X25519 keys and the signing keys of a workspace's members.
 #[derive(Deserialize)]
-struct MemberKeys {
-    keys: Vec<MemberKey>,
+pub struct MemberKeys {
+    pub keys: Vec<MemberKey>,
+    /// Absent from a core that predates signing keys.
+    #[serde(default)]
+    pub signing_keys: Vec<MemberKey>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Member {
     pub user_id: Uuid,
     #[serde(deserialize_with = "shown")]
@@ -245,7 +311,20 @@ pub struct EnvironmentKeys {
     pub key_version: i32,
     /// Someone lost access: a new version is needed before the next push.
     pub rotation_due: bool,
+    /// Whether the head is sealed under the current key version; absent from
+    /// a core that rotates in two steps.
+    #[serde(default)]
+    pub head_resealed: Option<bool>,
     pub grants: Vec<GrantJson>,
+}
+
+/// What a new key version brought with it: the re-sealed head, if one was sent.
+#[derive(Default, Deserialize)]
+pub struct KeyCreated {
+    #[serde(default)]
+    pub snapshot_id: Option<Uuid>,
+    #[serde(default)]
+    pub revision: Option<i64>,
 }
 
 /// Someone reaches an environment but lacks its current key, which the caller holds.
@@ -295,6 +374,9 @@ pub struct VaultLink {
     pub created_at: String,
     pub commitment: String,
     pub approver_nonce: Option<String>,
+    /// The approving device's one-time key; absent from an older approver.
+    #[serde(default)]
+    pub approver_public_key: Option<String>,
     pub public_key: Option<String>,
     pub vault_version: Option<i32>,
     pub enc: Option<String>,
@@ -636,26 +718,131 @@ impl Api {
 
     /// The caller's key versions, private keys still wrapped under the vault key.
     pub fn user_keys(&self, token: &str) -> Result<Vec<UserKeyWire>, ApiError> {
-        Self::json::<UserKeys>(self.request(Method::GET, "/v1/me/keys", Some(token)))
-            .map(|k| k.keys.into_iter().map(|k| k.key).collect())
+        self.user_keys_with_bindings(token)
+            .map(|keys| keys.into_iter().map(|k| k.key).collect())
     }
 
-    /// Creates or rotates the caller's key pair. Requires an interactive session.
+    /// The caller's key pairs with what binds each to their identity.
+    pub fn user_keys_with_bindings(&self, token: &str) -> Result<Vec<UserKeyJson>, ApiError> {
+        Self::json::<UserKeys>(self.request(Method::GET, "/v1/me/keys", Some(token)))
+            .map(|k| k.keys)
+    }
+
+    /// Creates or rotates the caller's key pair, bound to their identity when
+    /// `binding` (signing key version, signature) is given. Requires an
+    /// interactive session.
     pub fn put_user_key(
         &self,
         session: &str,
         expected_version: Option<i32>,
         key: &UserKeyWire,
+        binding: Option<(i32, &str)>,
     ) -> Result<(), ApiError> {
+        let mut body = serde_json::json!({ "expected_version": expected_version, "key": key });
+        if let Some((signing_key_version, signature)) = binding {
+            body["signing_key_version"] = signing_key_version.into();
+            body["binding_signature"] = signature.into();
+        }
         let req = self
             .request(Method::PUT, "/v1/me/keys", Some(session))
-            .json(&serde_json::json!({ "expected_version": expected_version, "key": key }));
+            .json(&body);
         Self::send(req).map(drop)
     }
 
-    pub fn member_keys(&self, token: &str, workspace_id: Uuid) -> Result<Vec<MemberKey>, ApiError> {
+    /// Binds an existing key pair of the caller to their identity, once.
+    pub fn put_key_binding(
+        &self,
+        session: &str,
+        version: i32,
+        signing_key_version: i32,
+        signature: &str,
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/me/keys/{version}/binding");
+        let req = self
+            .request(Method::PUT, &path, Some(session))
+            .json(&serde_json::json!({
+                "signing_key_version": signing_key_version,
+                "binding_signature": signature,
+            }));
+        Self::send(req).map(drop)
+    }
+
+    pub fn member_keys(&self, token: &str, workspace_id: Uuid) -> Result<MemberKeys, ApiError> {
         let path = format!("/v1/workspaces/{workspace_id}/member-keys");
-        Self::json::<MemberKeys>(self.request(Method::GET, &path, Some(token))).map(|k| k.keys)
+        Self::json(self.request(Method::GET, &path, Some(token)))
+    }
+
+    /// Every roster statement of the workspace, oldest first. Empty when the
+    /// membership was never signed, or the core predates the roster.
+    pub fn roster(&self, token: &str, workspace_id: Uuid) -> Result<Vec<RosterEntry>, ApiError> {
+        /// Far beyond any real roster; stops a server that never ends the list.
+        const MAX_PAGES: usize = 500;
+        let mut all = Vec::new();
+        let mut after = 0i64;
+        for _ in 0..MAX_PAGES {
+            let mut url = self.url(&format!("/v1/workspaces/{workspace_id}/roster"));
+            url.query_pairs_mut()
+                .append_pair("after", &after.to_string());
+            let page = match Self::json::<RosterPage>(self.http.get(url).bearer_auth(token)) {
+                Ok(p) => p,
+                Err(e) if e.status() == Some(404) && all.is_empty() => return Ok(all),
+                Err(e) => return Err(e),
+            };
+            all.extend(page.statements);
+            match page.next_after {
+                Some(next) if next > after => after = next,
+                Some(_) => return Err(ApiError::Protocol),
+                None => return Ok(all),
+            }
+        }
+        Err(ApiError::Protocol)
+    }
+
+    /// Appends a statement signed by the caller.
+    pub fn append_roster(
+        &self,
+        token: &str,
+        workspace_id: Uuid,
+        statement: &oqalis_protocol::Statement,
+        signature: &str,
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/workspaces/{workspace_id}/roster");
+        let req = self
+            .request(Method::POST, &path, Some(token))
+            .json(&serde_json::json!({ "statement": statement, "signature": signature }));
+        Self::send(req).map(drop)
+    }
+
+    /// The caller's signing keys, newest first. A core without them answers
+    /// "not found", which is the same as having none.
+    pub fn signing_keys(&self, token: &str) -> Result<Vec<SigningKeyJson>, ApiError> {
+        match Self::json::<SigningKeys>(self.request(
+            Method::GET,
+            "/v1/me/signing-keys",
+            Some(token),
+        )) {
+            Ok(k) => Ok(k.keys),
+            Err(e) if e.status() == Some(404) => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Adds the caller's next signing key. Requires an interactive session.
+    pub fn put_signing_key(
+        &self,
+        session: &str,
+        version: i32,
+        public_key: &str,
+        wrapped_private_key: &str,
+    ) -> Result<(), ApiError> {
+        let req = self
+            .request(Method::PUT, "/v1/me/signing-keys", Some(session))
+            .json(&serde_json::json!({
+                "version": version,
+                "public_key": public_key,
+                "wrapped_private_key": wrapped_private_key,
+            }));
+        Self::send(req).map(drop)
     }
 
     pub fn members(&self, token: &str, workspace_id: Uuid) -> Result<Vec<Member>, ApiError> {
@@ -680,12 +867,21 @@ impl Api {
         environment_id: Uuid,
         version: i32,
         grants: &[EnvironmentKeyGrantWire],
-    ) -> Result<(), ApiError> {
+        snapshot: Option<(i64, &oqalis_protocol::SnapshotEnvelopeWire)>,
+        deposit_key: Option<(&DepositKeyWire, &[oqalis_protocol::DepositEndorsementWire])>,
+    ) -> Result<KeyCreated, ApiError> {
         let path = format!("/v1/environments/{environment_id}/keys");
-        let req = self
-            .request(Method::POST, &path, Some(token))
-            .json(&serde_json::json!({ "version": version, "grants": grants }));
-        Self::send(req).map(drop)
+        let mut body = serde_json::json!({ "version": version, "grants": grants });
+        if let Some((expected_revision, envelope)) = snapshot {
+            body["snapshot"] =
+                serde_json::json!({ "expected_revision": expected_revision, "envelope": envelope });
+        }
+        if let Some((key, endorsements)) = deposit_key {
+            body["deposit_key"] = serde_json::json!({ "key": key, "endorsements": endorsements });
+        }
+        let res = Self::send(self.request(Method::POST, &path, Some(token)).json(&body))?;
+        // A core that rotates in two steps answers without a body.
+        Ok(Self::read(res).unwrap_or_default())
     }
 
     /// Gives an existing key version to members who reach the environment.
@@ -710,6 +906,51 @@ impl Api {
     ) -> Result<Vec<KeyRequest>, ApiError> {
         let path = format!("/v1/workspaces/{workspace_id}/key-requests");
         Self::json::<KeyRequests>(self.request(Method::GET, &path, Some(token))).map(|r| r.requests)
+    }
+
+    /// Members waiting for a deposit-key endorsement the caller can give.
+    /// Empty from a core without endorsements.
+    pub fn endorsement_requests(
+        &self,
+        token: &str,
+        workspace_id: Uuid,
+    ) -> Result<Vec<EndorsementRequest>, ApiError> {
+        #[derive(Deserialize)]
+        struct List {
+            requests: Vec<serde_json::Value>,
+        }
+        let mut url = self.url(&format!("/v1/workspaces/{workspace_id}/key-requests"));
+        url.query_pairs_mut()
+            .append_pair("kinds", "deposit_endorsement");
+        let list = match Self::json::<List>(self.http.get(url).bearer_auth(token)) {
+            Ok(l) => l,
+            Err(e) if matches!(e.status(), Some(400 | 404)) => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        // A core that ignores `kinds` answers with grant requests only.
+        list.requests
+            .into_iter()
+            .filter(|v| {
+                serde_json::from_value::<KindOnly>(v.clone())
+                    .is_ok_and(|k| k.kind == "deposit_endorsement")
+            })
+            .map(|v| serde_json::from_value(v).map_err(|_| ApiError::Protocol))
+            .collect()
+    }
+
+    /// Gives a deposit-key version's endorsement to members who lack one.
+    pub fn deliver_endorsements(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        version: i32,
+        endorsements: &[oqalis_protocol::DepositEndorsementWire],
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/environments/{environment_id}/deposit-key/{version}/endorsements");
+        let req = self
+            .request(Method::POST, &path, Some(token))
+            .json(&serde_json::json!({ "endorsements": endorsements }));
+        Self::send(req).map(drop)
     }
 
     // ------------------------------------------------------------- write-only updates
@@ -737,11 +978,14 @@ impl Api {
         environment_id: Uuid,
         expected_version: Option<i32>,
         key: &DepositKeyWire,
+        endorsements: Option<&[oqalis_protocol::DepositEndorsementWire]>,
     ) -> Result<(), ApiError> {
         let path = format!("/v1/environments/{environment_id}/deposit-key");
-        let req = self
-            .request(Method::PUT, &path, Some(session))
-            .json(&serde_json::json!({ "expected_version": expected_version, "key": key }));
+        let mut body = serde_json::json!({ "expected_version": expected_version, "key": key });
+        if let Some(endorsements) = endorsements {
+            body["endorsements"] = serde_json::json!(endorsements);
+        }
+        let req = self.request(Method::PUT, &path, Some(session)).json(&body);
         Self::send(req).map(drop)
     }
 

@@ -145,7 +145,7 @@ fn document_validation_order_and_codes() {
                 let doc = got.unwrap_or_else(|e| panic!("{}: {e}", case["name"]));
                 assert_eq!(
                     doc.to_plaintext().unwrap().as_slice(),
-                    b64(&case["plaintext_b64url"])
+                    as_schema_2(&b64(&case["plaintext_b64url"]))
                 );
             }
             code => assert_eq!(
@@ -164,7 +164,10 @@ fn snapshot_plaintexts_are_canonical() {
     for snap in v["snapshots"].as_array().unwrap() {
         let plaintext = b64(&snap["plaintext_b64url"]);
         let doc = Document::from_plaintext(&plaintext, 1).unwrap();
-        assert_eq!(doc.to_plaintext().unwrap().as_slice(), plaintext.as_slice());
+        assert_eq!(
+            doc.to_plaintext().unwrap().as_slice(),
+            as_schema_2(&plaintext)
+        );
     }
 }
 
@@ -222,7 +225,7 @@ fn document_edits_keep_ids_and_round_trip() {
     assert_eq!(removed.entries()[0].id, ids[1]);
 
     let plaintext = removed.to_plaintext().unwrap();
-    assert_eq!(Document::from_plaintext(&plaintext, 1).unwrap(), removed);
+    assert_eq!(Document::from_plaintext(&plaintext, 2).unwrap(), removed);
 }
 
 #[test]
@@ -266,4 +269,118 @@ fn debug_output_never_contains_values() {
     assert!(!format!("{doc:?}").contains("supersecretvalue"));
     let entries = dotenv::parse(b"API_TOKEN=supersecretvalue\n").unwrap();
     assert!(!format!("{entries:?}").contains("supersecretvalue"));
+}
+
+/// A schema 1 document as this crate writes it back: the same bytes with an
+/// empty `applied_updates` in front and the version raised. Everything in
+/// between must come out byte for byte as it went in.
+fn as_schema_2(v1: &[u8]) -> Vec<u8> {
+    let text = std::str::from_utf8(v1).unwrap();
+    let body = text
+        .strip_prefix("{\"document\":")
+        .and_then(|t| t.strip_suffix("\"schema_version\":1}"))
+        .expect("a canonical schema 1 document");
+    format!("{{\"applied_updates\":[],\"document\":{body}\"schema_version\":2}}").into_bytes()
+}
+
+#[test]
+fn applied_updates_round_trip_and_are_strict() {
+    use oqalis_protocol::{MAX_APPLIED_UPDATES, UPDATE_TTL_SECS};
+    use uuid::Uuid;
+
+    let mut doc = Document::import(b"A=1\n".to_vec(), None).unwrap().document;
+    let id = |n: u128| Uuid::from_u128(n);
+    let now = 1_800_000_000;
+    doc.record_applied(&[id(3), id(1)], now);
+    doc.record_applied(&[id(1), id(2)], now + 5);
+    assert_eq!(
+        doc.applied_updates()
+            .iter()
+            .map(|a| (a.id, a.at))
+            .collect::<Vec<_>>(),
+        [(id(1), now), (id(2), now + 5), (id(3), now)],
+        "sorted by id, first time kept"
+    );
+    assert!(doc.has_applied(id(2)) && !doc.has_applied(id(4)));
+
+    let plaintext = doc.to_plaintext().unwrap();
+    let text = std::str::from_utf8(&plaintext).unwrap();
+    assert!(text.starts_with(&format!(
+        "{{\"applied_updates\":[{{\"at\":{now},\"id\":\"{}\"}},",
+        id(1)
+    )));
+    assert!(text.ends_with("\"schema_version\":2}"));
+    assert_eq!(Document::from_plaintext(&plaintext, 2).unwrap(), doc);
+    assert_eq!(
+        Document::from_plaintext(&plaintext, 1).unwrap_err().code(),
+        "schema_version_mismatch"
+    );
+
+    // An edit and a re-import of the file keep what was merged.
+    let edited = doc
+        .edit(&Edit::SetValue {
+            index: 0,
+            value: "2",
+        })
+        .unwrap();
+    assert!(edited.has_applied(id(3)));
+    let reimported = Document::import(b"A=9\n".to_vec(), Some(&doc))
+        .unwrap()
+        .document;
+    assert!(reimported.has_applied(id(3)));
+
+    // Entries older than updates stay valid are dropped on the next write.
+    let mut later = doc.clone();
+    later.record_applied(&[id(9)], now + UPDATE_TTL_SECS + 3);
+    assert_eq!(
+        later
+            .applied_updates()
+            .iter()
+            .map(|a| a.id)
+            .collect::<Vec<_>>(),
+        [id(2), id(9)]
+    );
+    // The list is bounded; the oldest entries make room.
+    let mut full = doc.clone();
+    let many: Vec<Uuid> = (100..100 + MAX_APPLIED_UPDATES as u128).map(id).collect();
+    full.record_applied(&many, now + 10);
+    assert_eq!(full.applied_updates().len(), MAX_APPLIED_UPDATES);
+    assert!(!full.has_applied(id(1)) && !full.has_applied(id(3)) && full.has_applied(id(100)));
+
+    // Unsorted, repeated, malformed or unknown fields are refused.
+    for bad in [
+        format!(
+            "[{{\"at\":1,\"id\":\"{}\"}},{{\"at\":1,\"id\":\"{}\"}}]",
+            id(2),
+            id(1)
+        ),
+        format!(
+            "[{{\"at\":1,\"id\":\"{}\"}},{{\"at\":1,\"id\":\"{}\"}}]",
+            id(1),
+            id(1)
+        ),
+        format!("[{{\"at\":-1,\"id\":\"{}\"}}]", id(1)),
+        format!(
+            "[{{\"at\":1,\"id\":\"{}\"}}]",
+            id(0xabcdef).to_string().to_uppercase()
+        ),
+        format!("[{{\"at\":1,\"id\":\"{}\",\"by\":1}}]", id(1)),
+        "{}".to_owned(),
+    ] {
+        let start = text.find("\"document\"").unwrap();
+        let forged = format!("{{\"applied_updates\":{bad},{}", &text[start..]);
+        assert_eq!(
+            Document::from_plaintext(forged.as_bytes(), 2)
+                .unwrap_err()
+                .code(),
+            "schema_invalid",
+            "{bad}"
+        );
+    }
+    // Version 2 without the field, and version 1 with it.
+    let start = text.find("\"document\"").unwrap();
+    let missing = format!("{{{}", &text[start..]);
+    assert!(Document::from_plaintext(missing.as_bytes(), 2).is_err());
+    let extra = text.replace("\"schema_version\":2}", "\"schema_version\":1}");
+    assert!(Document::from_plaintext(extra.as_bytes(), 1).is_err());
 }

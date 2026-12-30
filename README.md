@@ -45,10 +45,11 @@ oqalis diff [--reveal]            # .env vs the latest snapshot, names only by d
 oqalis classify --variable PORT --secret API_KEY  # or no flags: review each entry
 oqalis restore 3                  # make revision 3 the latest again (as a new snapshot)
 oqalis run -- npm start           # run a command with the snapshot in its environment
-oqalis keys                       # your key fingerprint and the members' keys this device trusts
+oqalis keys                       # your identity fingerprint and the members this device trusts
 oqalis keys deliver               # give environment keys you hold to members who were granted access
-oqalis keys trust a@example.com   # accept a member's key after comparing its fingerprint
-oqalis keys export > pins.json    # the keys this device trusts, for OQALIS_PINS in CI
+oqalis keys trust a@example.com   # accept a member after comparing their fingerprint
+oqalis keys export > pins.json    # what this device trusts, for OQALIS_PINS in CI
+oqalis roster [sign]              # the signed membership; owners and admins sign changes
 oqalis updates [enable]           # values set in the dashboard without reading any; merged by `pull`
 oqalis whoami
 oqalis logout [--forget-vault-key]
@@ -62,9 +63,8 @@ oqalis logout [--forget-vault-key]
   other members this device trusted.
 - **Keys.** Your vault key (one per account) wraps your X25519 key pair. Each
   environment has its own key, in versions; it wraps the snapshots' data keys and
-  reaches a member as a *grant* sealed to their key pair (HPKE auth mode), so a
-  member who was not given an environment cannot decrypt it, whatever the server
-  does. The first `push` creates the key; when someone loses access, the next
+  reaches a member as a *grant* sealed to their key pair (HPKE auth mode), so
+  the server alone cannot read an environment or hand it to someone. The first `push` creates the key; when someone loses access, the next
   `push` first creates a new version for everyone who still has it.
 - **The server is not trusted with public keys.** Your own key pair is used only
   after your vault key unwraps it and the public key matches the private key. A
@@ -74,7 +74,10 @@ oqalis logout [--forget-vault-key]
   instead of asking. A different key under the same version is always refused. A
   grant is accepted only if it verifies as sealed by a trusted key, and the
   server cannot move an environment back to an older key version than this
-  device saw. Compare fingerprints out of band with `oqalis keys` on both devices.
+  device saw: a head sealed under an older key than the snapshot before it, or
+  than the one this device last synced, is refused, because a removed member
+  may still hold a replaced key. A member's key version cannot go back below
+  one you confirmed either. Compare fingerprints out of band with `oqalis keys` on both devices.
 - **New members wait for a key.** After an invitation is accepted, someone who
   holds the environment's key runs `oqalis keys deliver` (`pull` and `push` say
   when somebody is waiting). It lists who gets which environment and asks first,
@@ -120,10 +123,13 @@ oqalis logout [--forget-vault-key]
   encrypted identically, and `classify` pushes a new snapshot like any other change.
   New entries are stored as secret; `push` points out names that look like plain
   configuration, and you decide.
-- **`run` writes nothing to disk.** It decrypts the latest snapshot in memory and
+- **`run` writes no secret to disk.** It decrypts the latest snapshot in memory and
   replaces itself with the command (on Unix), so signals and the exit status are
-  the command's own. Values are passed as they are, with no shell expansion. It
-  refuses duplicated names, and the command never sees `OQALIS_TOKEN` or
+  the command's own. Installed through npm, a small Node launcher stays in
+  between and passes signals and the exit status on. The only thing `run` may
+  write is the environment's key version in the config directory; a read-only
+  one gives a warning, not a failure. Values are passed as they are, with no
+  shell expansion. It refuses duplicated names, and the command never sees `OQALIS_TOKEN` or
   `OQALIS_RECOVERY_KEY`. Entries that change which code a program loads (`PATH`,
   `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `BASH_ENV`, ...) are held back with a warning
   unless you pass `--allow-loader-vars`: every member with write access can set
@@ -142,17 +148,70 @@ oqalis logout [--forget-vault-key]
   set them, asks again when the sender can no longer write there, and merges
   into a new snapshot only after you agree. Without a terminal nothing is
   merged. One that fails verification or touches a duplicated name stays
-  pending and is reported.
+  pending and is reported. A device never merges the same update twice, so the
+  server cannot bring an old value back by listing it again there. `oqalis
+  updates` shows the deposit key's fingerprint only after checking the key
+  against the environment key.
+- **Identity.** Besides the key pair, each account has a signing key
+  (Ed25519): its identity. `oqalis keys` shows its fingerprint, and that is the
+  one thing two people compare. The identity signs each of the account's key
+  pairs, so once you confirmed a member's identity, their later keys are
+  accepted without another question, and a key their identity did not sign is
+  refused. Accounts from before signing keys get one with `oqalis keys init`.
+- **Signed membership.** Who belongs to a workspace, and which environments
+  each member reaches, is a chain of statements signed by owners and admins
+  (`protocol/revision-2027-01.md`). The server stores the chain but cannot
+  write it. An owner signs the first statement with `oqalis roster sign` after
+  reading the member list; later changes (someone joins, changes role, leaves)
+  wait as "not signed yet" in `oqalis roster` until an owner or admin signs
+  them. Once a workspace has a signed membership, this client takes reach only
+  from it: a new key version is sealed only to members it lists, a key is
+  accepted only from someone it gave that environment at some point, and if
+  the server's own member list says something else, the command stops and
+  names the difference instead of sharing a key. Every device verifies the
+  chain from its first statement with identities confirmed on that device,
+  and remembers the last statement it verified, so a chain that was cut short
+  or replaced is refused. Until the first signature, a workspace works as
+  before and `oqalis roster` says the membership is not signed yet.
+- **Replayed updates.** A snapshot lists the dashboard updates that were merged
+  into it (payload schema 2), and an update whose id is listed is not merged
+  again on any device. Schema 1 snapshots stay readable; new snapshots are
+  always written as schema 2, which needs a server that accepts it.
+- **`vault link` is authenticated by the code you compare.** The approving
+  device makes a one-time key and sends it before the new device reveals its
+  own. The six-digit code covers both keys, and the vault key is sealed with
+  that one-time key, so what the new device opens can only come from the
+  device whose code you compared. A server that swaps a key changes the code;
+  it cannot produce the sealed key itself. With an approving device that
+  predates this (it sends no one-time key) the CLI says so and falls back to
+  the older, weaker link; prefer `vault recover` then.
+- **Deposit keys are endorsed.** `updates enable` vouches for the deposit key
+  to every member who reaches the environment, with your own key pair, so a
+  member who can only set values seals to a key a teammate vouched for, not to
+  whatever the server lists. A key rotation issues a new deposit key with new
+  endorsements in the same request; `keys deliver` endorses it to members who
+  joined later. Updates say when they were sealed and are refused after 30
+  days.
+- **Known limits.** In a workspace whose membership nobody signed yet, who
+  belongs is still the server's word; `keys deliver` then shows each
+  recipient's key fingerprint next to the email, because that email comes from
+  the server. An update from a dashboard that does not yet state when it was
+  sealed has no age limit: `pull` says so in the review, and such an update
+  could be offered again more than 30 days after it was merged, on a device
+  that did not merge it. Environment names shown when signing the membership
+  come from the server; the id next to them is what is signed.
 - **CI and servers** have no keychain. Set `OQALIS_TOKEN` (an access token from the
   dashboard; "Pull only" is enough for `pull` and `run`) and `OQALIS_RECOVERY_KEY`
   as secrets of the CI system, commit `.oqalis.json`, and run `oqalis pull` or
   `oqalis run -- <cmd>`. Both are used for that command only and never stored.
   Anyone holding the recovery key can decrypt everything that account can reach:
   use an account that was granted only the environments the runner needs. A
-  runner has nobody to compare fingerprints, so it trusts only the keys in the
+  runner has nobody to compare fingerprints, so it trusts only what is in the
   file named by `OQALIS_PINS`: run `oqalis keys export > pins.json` on a device
-  where you confirmed them and give the runner that file (public keys only; it
-  can be committed). Keys the runner's own account created need no pin. A token
+  where you confirmed them and give the runner that file (public keys and the
+  last verified membership statement only; it can be committed). Export it
+  again after the membership was first signed, or a new owner or admin signed
+  a change: the runner refuses statements from an identity the file lacks. Keys the runner's own account created need no pin. A token
   limited to one project cannot `link` (core hides the project list from it);
   link on your own device instead.
 - A workspace restricted for unpaid invoices stays readable; changes are refused

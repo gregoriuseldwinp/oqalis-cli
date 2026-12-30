@@ -9,8 +9,8 @@ use oqalis_document::{Document, EntryType, suggest_type};
 use crate::Ctx;
 use crate::commands::keys::unlock;
 use crate::commands::sync::{
-    display_path, fetch_head, linked, local_is_replaceable, open_remote, push_document, record,
-    summary, trusted_head, write_local,
+    Seal, display_path, fetch_head, linked, local_is_replaceable, open_remote, push_document,
+    record, summary, trusted_head, write_local,
 };
 use crate::error::CliError;
 use crate::prompt;
@@ -358,6 +358,7 @@ pub fn classify(ctx: &Ctx, secret: &[String], variable: &[String]) -> Result<(),
         env_id,
         pushed.snapshot.id,
         pushed.snapshot.revision,
+        &Seal::of(&pushed.snapshot.envelope),
         &access.me.vault,
         doc.source(),
     )?;
@@ -443,6 +444,7 @@ pub fn restore(ctx: &Ctx, revision: i64, force: bool) -> Result<(), CliError> {
         env_id,
         pushed.snapshot.id,
         pushed.snapshot.revision,
+        &Seal::of(&pushed.snapshot.envelope),
         &access.me.vault,
         old.document.source(),
     )?;

@@ -8,11 +8,12 @@ use oqalis_crypto::{
 };
 use oqalis_document::{Document, EntryType, suggest_type};
 use oqalis_protocol::SnapshotEnvelopeWire;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::Ctx;
 use crate::api::Pushed;
-use crate::commands::keys::{self, Access, notice_waiting, unlock};
+use crate::commands::keys::{self, Access, Reseal, notice_waiting, unlock};
 use crate::commands::updates;
 use crate::error::CliError;
 use crate::link::{self, Link, Linked, check_file_path};
@@ -46,11 +47,29 @@ fn open_error(id: Uuid, e: &OpenError) -> CliError {
     ))
 }
 
+/// What this device remembers about how a snapshot was sealed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Seal {
+    pub key_version: i32,
+    /// SHA-256 of the ciphertext as sent, hex.
+    pub digest: String,
+}
+
+impl Seal {
+    pub fn of(envelope: &SnapshotEnvelopeWire) -> Self {
+        Self {
+            key_version: envelope.env_key_version,
+            digest: hex::encode(Sha256::digest(envelope.ciphertext_and_tag.as_bytes())),
+        }
+    }
+}
+
 /// The environment's head, authenticated and validated.
 pub(super) struct Remote {
     pub snapshot_id: Uuid,
     pub revision: i64,
     pub parent_id: Option<Uuid>,
+    pub seal: Seal,
     pub document: Document,
 }
 
@@ -73,6 +92,7 @@ pub(super) fn open_remote(
     revision: i64,
     envelope: SnapshotEnvelopeWire,
 ) -> Result<Remote, CliError> {
+    let seal = Seal::of(&envelope);
     let opened = open_envelope(linked, access, id, envelope)?;
     let document = Document::from_plaintext(&opened.plaintext, opened.payload_schema_version)
         .map_err(|e| {
@@ -85,6 +105,7 @@ pub(super) fn open_remote(
         snapshot_id: id,
         revision,
         parent_id: opened.parent_id,
+        seal,
         document,
     })
 }
@@ -101,6 +122,18 @@ pub(super) fn fetch_head(
         Some(s) => Some(open_remote(linked, access, s.id, s.revision, s.envelope)?),
         None => None,
     };
+    // After a rotation that re-sealed the head, nothing under an older key is
+    // the head any more: a removed member may still hold that key.
+    if let Some(r) = &remote
+        && access.keys.head_resealed
+        && r.seal.key_version < access.keys.key_version
+    {
+        return Err(CliError::msg(format!(
+            "the server's head is sealed under environment key version {}, but the current version is {} \
+             and the head was sealed again under it; refusing to use an older one",
+            r.seal.key_version, access.keys.key_version
+        )));
+    }
     Ok((head.revision, remote))
 }
 
@@ -121,18 +154,43 @@ fn ancestry(
     head: &Remote,
     last: &EnvState,
 ) -> Result<Ancestry, CliError> {
+    // A key that was replaced may still be held by a member who was removed,
+    // so nothing newer may be sealed under an older key than what came before.
+    let older_key = |newer: i32, older_than: i32| {
+        CliError::msg(format!(
+            "a snapshot is sealed under environment key version {newer}, older than version {older_than} \
+             that came before it; a replaced key may be held by a removed member. Refusing to use it"
+        ))
+    };
+    if let Some(seen) = last.key_version
+        && head.seal.key_version < seen
+    {
+        return Err(older_key(head.seal.key_version, seen));
+    }
     if head.snapshot_id == last.snapshot_id {
+        if last.digest.as_ref().is_some_and(|d| *d != head.seal.digest) {
+            return Err(CliError::msg(format!(
+                "the server returned other content under snapshot {} than this device saw before; refusing to use it",
+                head.snapshot_id
+            )));
+        }
         return Ok(Ancestry::Same);
     }
     if head.revision <= last.revision {
         return Ok(Ancestry::Unproven);
     }
     let mut next = head.parent_id;
+    let mut child_version = head.seal.key_version;
     for _ in 0..MAX_ANCESTRY_STEPS {
         let Some(id) = next else {
             return Ok(Ancestry::Unproven);
         };
         if id == last.snapshot_id {
+            if let Some(seen) = last.key_version
+                && child_version < seen
+            {
+                return Err(older_key(child_version, seen));
+            }
             return Ok(Ancestry::Descends);
         }
         let snap = match ctx.api.snapshot(token, linked.link.environment_id, id) {
@@ -145,6 +203,10 @@ fn ancestry(
         if access.keys.get(snap.envelope.env_key_version).is_err() {
             return Ok(Ancestry::Unproven);
         }
+        if snap.envelope.env_key_version > child_version {
+            return Err(older_key(child_version, snap.envelope.env_key_version));
+        }
+        child_version = snap.envelope.env_key_version;
         next = open_envelope(linked, access, id, snap.envelope)?.parent_id;
     }
     Ok(Ancestry::Unproven)
@@ -181,6 +243,54 @@ pub(super) fn trusted_head(
     Ok(remote)
 }
 
+pub(super) fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// The head's document, to be sealed again under a new key version. It is
+/// read from the server and authenticated here, and must be the head this
+/// command already saw.
+fn reseal_of(
+    ctx: &Ctx,
+    token: &str,
+    linked: &Linked,
+    access: &Access,
+    head_revision: i64,
+    head_id: Uuid,
+) -> Result<Reseal, CliError> {
+    let moved = || {
+        CliError::msg(
+            "someone pushed to this environment meanwhile; run `oqalis pull`, then try again",
+        )
+    };
+    let head = ctx.api.head(token, linked.link.environment_id)?;
+    let snapshot = head
+        .snapshot
+        .filter(|s| s.id == head_id)
+        .ok_or_else(moved)?;
+    if head.revision != head_revision {
+        return Err(moved());
+    }
+    let remote = open_remote(
+        linked,
+        access,
+        snapshot.id,
+        snapshot.revision,
+        snapshot.envelope,
+    )?;
+    Ok(Reseal {
+        location: linked.location(),
+        expected_revision: head_revision,
+        parent: head_id,
+        plaintext: remote
+            .document
+            .to_plaintext()
+            .map_err(|e| CliError::msg(e.to_string()))?,
+    })
+}
+
 /// Seals `doc` and pushes it on top of `parent` (compare-and-swap). Creates
 /// the environment's next key version first when one is needed.
 pub(super) fn push_document(
@@ -188,10 +298,14 @@ pub(super) fn push_document(
     token: &str,
     linked: &Linked,
     access: &mut Access,
-    head_revision: i64,
-    parent: Option<Uuid>,
+    mut head_revision: i64,
+    mut parent: Option<Uuid>,
     doc: &Document,
 ) -> Result<Pushed, CliError> {
+    // Entries of merged updates that are too old to matter leave with every
+    // write, not only when another update is merged.
+    let mut doc = doc.clone();
+    doc.prune_applied(unix_now());
     let plaintext = doc
         .to_plaintext()
         .map_err(|e| CliError::msg(e.to_string()))?;
@@ -201,6 +315,30 @@ pub(super) fn push_document(
     // The key can be replaced between reading it and pushing; then the server
     // refuses and the snapshot is sealed again under the new key.
     for attempt in 0..2 {
+        if access.keys.needs_new_version() {
+            // A new key comes with the head sealed again under it, in one
+            // request: the head a replaced key still opens is then no longer
+            // the newest. The new snapshot goes on top of that one.
+            let reseal = match parent {
+                Some(head_id) => Some(reseal_of(
+                    ctx,
+                    token,
+                    linked,
+                    access,
+                    head_revision,
+                    head_id,
+                )?),
+                None => None,
+            };
+            if let Some(moved) =
+                access
+                    .keys
+                    .create_version(ctx, token, &access.me, &name, reseal.as_ref())?
+            {
+                parent = Some(moved.snapshot_id);
+                head_revision = moved.revision;
+            }
+        }
         let ctx_snapshot = SnapshotContext {
             workspace_id: location.workspace_id,
             project_id: location.project_id,
@@ -208,7 +346,7 @@ pub(super) fn push_document(
             snapshot_id: Uuid::new_v4(),
             parent_id: parent,
         };
-        let key = access.keys.for_writing(ctx, token, &access.me, &name)?;
+        let key = access.keys.current()?;
         let envelope = seal_snapshot(key, &ctx_snapshot, &plaintext)
             .map_err(|e| CliError::msg(e.to_string()))?;
         debug_assert_eq!(envelope.payload_schema_version, PAYLOAD_SCHEMA_VERSION);
@@ -226,7 +364,14 @@ pub(super) fn push_document(
             Ok(p) if p.snapshot.id != ctx_snapshot.snapshot_id => Err(CliError::msg(
                 "the server answered the push with a different snapshot than the one sent; refusing to record it",
             )),
-            Ok(p) => Ok(p),
+            Ok(p) if p.snapshot.revision != head_revision + 1 => Err(CliError::msg(
+                "the server answered the push with an unexpected revision; refusing to record it",
+            )),
+            // What is recorded about the seal is what was sent, not the echo.
+            Ok(mut p) => {
+                p.snapshot.envelope = wire;
+                Ok(p)
+            }
             Err(e)
                 if attempt == 0
                     && matches!(
@@ -443,9 +588,21 @@ pub fn push(ctx: &Ctx, force: bool) -> Result<(), CliError> {
         )));
     }
     if let Some(r) = &remote {
-        let in_sync = last
-            .as_ref()
-            .is_some_and(|l| l.snapshot_id == r.snapshot_id);
+        // Same snapshot, same ciphertext: anything else under that id is not
+        // what this device synced.
+        let in_sync = last.as_ref().is_some_and(|l| {
+            l.snapshot_id == r.snapshot_id && l.digest.as_ref().is_none_or(|d| *d == r.seal.digest)
+        });
+        // A key rotation seals the head again with the same content, one
+        // revision on. If the push after it never arrived, the remote is
+        // still what this device last synced, only under the new key.
+        let resealed = last.as_ref().is_some_and(|l| {
+            r.parent_id == Some(l.snapshot_id)
+                && r.revision == l.revision + 1
+                && l.file_fingerprint.as_deref()
+                    == Some(file_fingerprint(&access.me.vault, r.document.source()).as_str())
+        });
+        let in_sync = in_sync || resealed;
         if !in_sync && !force {
             return Err(CliError::msg(format!(
                 "the remote has changes this device has not pulled (revision {}); run `oqalis pull` first, or `--force` to overwrite them",
@@ -473,6 +630,7 @@ pub fn push(ctx: &Ctx, force: bool) -> Result<(), CliError> {
             env_id,
             r.snapshot_id,
             r.revision,
+            &r.seal,
             &access.me.vault,
             doc.source(),
         )?;
@@ -494,6 +652,7 @@ pub fn push(ctx: &Ctx, force: bool) -> Result<(), CliError> {
         env_id,
         pushed.snapshot.id,
         pushed.snapshot.revision,
+        &Seal::of(&pushed.snapshot.envelope),
         &access.me.vault,
         doc.source(),
     )?;
@@ -543,6 +702,7 @@ pub(super) fn record(
     env_id: Uuid,
     snapshot_id: Uuid,
     revision: i64,
+    seal: &Seal,
     vault: &VaultKey,
     contents: &[u8],
 ) -> Result<(), CliError> {
@@ -552,6 +712,8 @@ pub(super) fn record(
             snapshot_id,
             revision,
             file_fingerprint: Some(file_fingerprint(vault, contents)),
+            key_version: Some(seal.key_version),
+            digest: Some(seal.digest.clone()),
         },
     );
     state.save()?;
@@ -614,6 +776,7 @@ pub fn pull(ctx: &Ctx, force: bool) -> Result<(), CliError> {
         env_id,
         remote.snapshot_id,
         remote.revision,
+        &remote.seal,
         &access.me.vault,
         remote.document.source(),
     )?;

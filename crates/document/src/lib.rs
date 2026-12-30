@@ -19,7 +19,8 @@ mod update;
 
 pub use classify::{EntryType, suggest_type};
 pub use document::{
-    Document, DocumentEntry, DocumentError, DocumentTooLarge, Imported, SCHEMA_VERSION,
+    AppliedUpdate, Document, DocumentEntry, DocumentError, DocumentTooLarge, Imported,
+    SCHEMA_VERSION,
 };
 pub use dotenv::{ParseError, ParseErrorCode};
 pub use edit::{Edit, EditError};

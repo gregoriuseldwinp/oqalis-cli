@@ -206,6 +206,62 @@ pub fn key_fingerprint(public_key: &[u8]) -> String {
         .join(" ")
 }
 
+/// Prefix of the bytes a signing key signs to vouch for one of its owner's X25519 keys.
+pub const KEY_BINDING_LABEL: &[u8] = b"oqalis-key-binding-v1\0";
+/// Prefix of the bytes a signing key signs to vouch for its owner's next signing key.
+pub const SIGNING_ROTATION_LABEL: &[u8] = b"oqalis-signing-key-rotation-v1\0";
+
+/// The bytes a user's signing key signs to bind one X25519 user key to them:
+/// `label || JCS({crypto_version, purpose, signing_key_version, user_id,
+/// user_key_version, user_public_key})`.
+pub fn key_binding_message(
+    crypto_version: u32,
+    user_id: Uuid,
+    user_key_version: i32,
+    user_public_key: &[u8],
+    signing_key_version: i32,
+) -> Vec<u8> {
+    let mut out = KEY_BINDING_LABEL.to_vec();
+    out.extend_from_slice(
+        format!(
+            concat!(
+                "{{\"crypto_version\":{},\"purpose\":\"oqalis-key-binding\",",
+                "\"signing_key_version\":{},\"user_id\":\"{}\",\"user_key_version\":{},",
+                "\"user_public_key\":\"{}\"}}"
+            ),
+            crypto_version,
+            signing_key_version,
+            user_id.hyphenated(),
+            user_key_version,
+            crate::encode_b64url(user_public_key),
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+/// The bytes the previous signing key signs to vouch for the next one:
+/// `label || JCS({crypto_version, new_public_key, new_version, user_id})`.
+pub fn signing_rotation_message(
+    crypto_version: u32,
+    user_id: Uuid,
+    new_version: i32,
+    new_public_key: &[u8],
+) -> Vec<u8> {
+    let mut out = SIGNING_ROTATION_LABEL.to_vec();
+    out.extend_from_slice(
+        format!(
+            "{{\"crypto_version\":{},\"new_public_key\":\"{}\",\"new_version\":{},\"user_id\":\"{}\"}}",
+            crypto_version,
+            crate::encode_b64url(new_public_key),
+            new_version,
+            user_id.hyphenated(),
+        )
+        .as_bytes(),
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -257,6 +257,7 @@ fn snapshots_seal_byte_identical_and_open() {
             &env_key,
             &ctx,
             plaintext,
+            envelope.payload_schema_version,
             &key(&snap["dek"]),
             envelope.nonce.as_slice().try_into().unwrap(),
         )
@@ -269,7 +270,8 @@ fn snapshots_seal_byte_identical_and_open() {
 
         let opened = open_snapshot(&env_key, &ctx, expected).unwrap();
         assert_eq!(opened.plaintext.as_slice(), plaintext);
-        assert_eq!(opened.payload_schema_version, PAYLOAD_SCHEMA_VERSION);
+        // The vectors' snapshots carry schema 1 documents, which stay readable.
+        assert_eq!(opened.payload_schema_version, 1);
     }
 }
 
@@ -431,12 +433,461 @@ fn vault_link() {
     assert_eq!(sealed, b64(&l["sealed_key"]), "sealing is byte-identical");
 
     let opened = request
-        .open(user, link, vault_version, &enc, &sealed)
+        .open(user, link, vault_version, None, &enc, &sealed)
         .unwrap();
     assert_eq!(opened.expose_bytes(), &vault_key);
     assert!(
         request
-            .open(link, link, vault_version, &enc, &sealed)
+            .open(link, link, vault_version, None, &enc, &sealed)
             .is_err()
+    );
+}
+
+// ---------------------------------------------------------- revision 2027-01
+
+fn signing_keys(v: &Value) -> Vec<(Uuid, SigningKeyPair)> {
+    v["revision_2027_01"]["signing_keys"]
+        .as_array()
+        .expect("signing_keys")
+        .iter()
+        .map(|k| {
+            let vault_key = VaultKey::from_bytes(key(&k["vault_key"]));
+            let version = i32::try_from(k["version"].as_i64().unwrap()).unwrap();
+            let (pair, wrapped) =
+                SigningKeyPair::from_seed_for_test(&vault_key, version, key(&k["seed"]));
+            assert_eq!(pair.public_key(), &key(&k["public_key"]));
+            assert_eq!(wrapped, b64(&k["wrapped_private_key"]));
+            assert_eq!(pair.fingerprint(), k["fingerprint"].as_str().unwrap());
+            let opened =
+                SigningKeyPair::open(&vault_key, version, &b64(&k["public_key"]), &wrapped)
+                    .unwrap();
+            assert_eq!(opened.public_key(), pair.public_key());
+            (id(&k["user_id"]), pair)
+        })
+        .collect()
+}
+
+#[test]
+fn signing_keys_and_key_bindings() {
+    let v = load("crypto-v2.json");
+    let r = &v["revision_2027_01"];
+    let signing = signing_keys(&v);
+    let users = user_keys(&v);
+    for b in r["key_bindings"].as_array().unwrap() {
+        let user = id(&b["user_id"]);
+        let identity = &signing.iter().find(|(u, _)| *u == user).unwrap().1;
+        let pair = &users.iter().find(|(u, _)| *u == user).unwrap().1;
+        let signature = identity.bind_user_key(user, pair);
+        assert_eq!(
+            signature.as_slice(),
+            b64(&b["binding_signature"]),
+            "signing is byte-identical"
+        );
+        let message = oqalis_protocol::key_binding_message(
+            2,
+            user,
+            pair.version(),
+            pair.public_key(),
+            identity.version(),
+        );
+        assert!(message.ends_with(b["message_utf8"].as_str().unwrap().as_bytes()));
+        assert_eq!(
+            verify_key_binding(
+                identity.public_key(),
+                identity.version(),
+                user,
+                pair.version(),
+                pair.public_key(),
+                &signature
+            ),
+            Ok(())
+        );
+        // Bound to another user, another key version, or another key.
+        assert!(
+            verify_key_binding(
+                identity.public_key(),
+                1,
+                Uuid::nil(),
+                1,
+                pair.public_key(),
+                &signature
+            )
+            .is_err()
+        );
+        assert!(
+            verify_key_binding(
+                identity.public_key(),
+                1,
+                user,
+                2,
+                pair.public_key(),
+                &signature
+            )
+            .is_err()
+        );
+        assert!(
+            verify_key_binding(identity.public_key(), 1, user, 1, &[7; 32], &signature).is_err()
+        );
+    }
+    for n in r["negative_key_bindings"].as_array().unwrap() {
+        assert_eq!(n["expected"], "reject_signature");
+        assert!(
+            verify_key_binding(
+                &key(&n["signing_public_key"]),
+                i32::try_from(n["signing_key_version"].as_i64().unwrap()).unwrap(),
+                id(&n["user_id"]),
+                i32::try_from(n["user_key_version"].as_i64().unwrap()).unwrap(),
+                &b64(&n["user_public_key"]),
+                &b64(&n["binding_signature"]),
+            )
+            .is_err(),
+            "{}",
+            n["name"]
+        );
+    }
+
+    let rot = &r["signing_rotation"];
+    let user = id(&rot["user_id"]);
+    let previous = &signing.iter().find(|(u, _)| *u == user).unwrap().1;
+    let vault = VaultKey::from_bytes([1; 32]);
+    let (next, _) = SigningKeyPair::from_seed_for_test(&vault, 2, key(&rot["new_seed"]));
+    assert_eq!(next.public_key(), &key(&rot["new_public_key"]));
+    let signature = previous.vouch_for(user, &next);
+    assert_eq!(signature.as_slice(), b64(&rot["previous_signature"]));
+    assert_eq!(
+        verify_signing_rotation(
+            previous.public_key(),
+            user,
+            2,
+            next.public_key(),
+            &signature
+        ),
+        Ok(())
+    );
+    assert!(
+        verify_signing_rotation(
+            previous.public_key(),
+            user,
+            3,
+            next.public_key(),
+            &signature
+        )
+        .is_err()
+    );
+    assert!(
+        verify_signing_rotation(next.public_key(), user, 2, next.public_key(), &signature).is_err()
+    );
+}
+
+#[test]
+fn roster_chain() {
+    use oqalis_protocol::{ROSTER_SIGNING_LABEL, Roster, RosterError, Statement, statement_hash};
+
+    let v = load("crypto-v2.json");
+    let r = &v["revision_2027_01"]["roster"];
+    let workspace = id(&r["workspace_id"]);
+    let signing = signing_keys(&v);
+    let signer_key = |user: Uuid| -> [u8; 32] { key(&r["signers"][user.to_string()]) };
+
+    // What a client does with one stored statement: verify the stored string
+    // as it is, read the statement from it, check it against the roster.
+    let accept = |roster: &mut Roster, entry: &Value| -> Result<(), &'static str> {
+        let json = entry["statement_json"].as_str().unwrap();
+        let s: Statement = serde_json::from_str(json).map_err(|_| "reject_validation")?;
+        s.validate().map_err(|_| "reject_validation")?;
+        roster.check(workspace, &s).map_err(|e| match e {
+            RosterError::Stale => "reject_stale",
+            RosterError::NotAuthorized => "reject_not_authorized",
+            RosterError::Invalid(_) => "reject_validation",
+        })?;
+        let signature = b64(&entry["signature"]);
+        verify(
+            &signer_key(s.signer_id),
+            ROSTER_SIGNING_LABEL,
+            json.as_bytes(),
+            &signature,
+        )
+        .map_err(|_| "reject_signature")?;
+        assert_eq!(s.canonical_json(), json, "the stored string is canonical");
+        let hash = statement_hash(&s.signed_bytes(), &signature);
+        roster.apply(&s, hash);
+        Ok(())
+    };
+
+    let statements = r["statements"].as_array().unwrap();
+    let mut roster = Roster::default();
+    let mut after_first = Roster::default();
+    for (i, entry) in statements.iter().enumerate() {
+        accept(&mut roster, entry).unwrap();
+        assert_eq!(roster.hash, entry["hash"].as_str().unwrap());
+        if i == 0 {
+            after_first = roster.clone();
+        }
+        // Signing the same statement again gives the same signature.
+        let s: Statement = serde_json::from_str(entry["statement_json"].as_str().unwrap()).unwrap();
+        let signer = &signing.iter().find(|(u, _)| *u == s.signer_id).unwrap().1;
+        assert_eq!(
+            signer
+                .sign(ROSTER_SIGNING_LABEL, s.canonical_json().as_bytes())
+                .as_slice(),
+            b64(&entry["signature"])
+        );
+    }
+    assert_eq!(roster.seq, 2);
+    for (environment, users) in r["reach"].as_object().unwrap() {
+        let expected: Vec<Uuid> = users.as_array().unwrap().iter().map(id).collect();
+        assert_eq!(
+            roster.reach(Uuid::parse_str(environment).unwrap()),
+            expected
+        );
+    }
+
+    for n in r["negative"].as_array().unwrap() {
+        let mut at = match n["position"].as_i64().unwrap() {
+            1 => Roster::default(),
+            2 => after_first.clone(),
+            _ => roster.clone(),
+        };
+        assert_eq!(
+            accept(&mut at, n).unwrap_err(),
+            n["expected"].as_str().unwrap(),
+            "{}",
+            n["name"]
+        );
+    }
+}
+
+#[test]
+fn deposit_endorsement() {
+    use oqalis_protocol::EndorsementContext;
+
+    let v = load("crypto-v2.json");
+    let e = &v["revision_2027_01"]["deposit_endorsement"];
+    let w = &e["endorsement"];
+    let ids = &v["ids"];
+    let users = user_keys(&v);
+    let pair = |user: Uuid| &users.iter().find(|(u, _)| *u == user).unwrap().1;
+    let (endorser, recipient) = (id(&w["endorser_id"]), id(&w["recipient_id"]));
+    let context = EndorsementContext {
+        crypto_version: 2,
+        workspace_id: id(&ids["workspace_id"]),
+        environment_id: id(&ids["environment_id"]),
+        deposit_key_version: i32::try_from(e["deposit_key_version"].as_i64().unwrap()).unwrap(),
+        endorser_id: endorser,
+        endorser_key_version: 1,
+        recipient_id: recipient,
+        recipient_key_version: 1,
+    };
+    assert_eq!(
+        oqalis_protocol::deposit_endorsement_info(&context),
+        e["info_utf8"].as_str().unwrap().as_bytes()
+    );
+    let deposit_public = key(&e["deposit_public_key"]);
+    assert_eq!(deposit_public, key(&v["deposit"]["key"]["public_key"]));
+    let (enc, sealed) = crate::deposit::seal_endorsement_fixed(
+        &deposit_public,
+        pair(endorser),
+        pair(recipient).public_key(),
+        &context,
+        &b64(&e["ikm_e"]),
+    );
+    assert_eq!(enc.as_slice(), b64(&w["enc"]));
+    assert_eq!(
+        sealed,
+        b64(&w["sealed_public_key"]),
+        "sealing is byte-identical"
+    );
+    assert_eq!(sealed.len(), oqalis_protocol::ENDORSEMENT_SEALED_LEN);
+
+    let open = |recipient_pair: &UserKeyPair, endorser_key: &PublicKey, c: &EndorsementContext| {
+        open_endorsement(recipient_pair, endorser_key, c, &enc, &sealed)
+    };
+    assert_eq!(
+        open(pair(recipient), pair(endorser).public_key(), &context),
+        Ok(deposit_public)
+    );
+    // Another endorser key, another recipient, another deposit key version or
+    // environment, or no sender at all.
+    let wrong = key(&e["wrong_endorser_public_key"]);
+    assert!(open(pair(recipient), &wrong, &context).is_err());
+    assert!(open(pair(endorser), pair(endorser).public_key(), &context).is_err());
+    for other in [
+        EndorsementContext {
+            deposit_key_version: 2,
+            ..context
+        },
+        EndorsementContext {
+            environment_id: id(&ids["project_id"]),
+            ..context
+        },
+        EndorsementContext {
+            recipient_id: endorser,
+            ..context
+        },
+    ] {
+        assert!(open(pair(recipient), pair(endorser).public_key(), &other).is_err());
+    }
+    assert!(
+        hpke::open(
+            &enc,
+            pair(recipient).secret(),
+            None,
+            e["info_utf8"].as_str().unwrap().as_bytes(),
+            &sealed
+        )
+        .is_err(),
+        "base mode must not open an endorsement"
+    );
+}
+
+#[test]
+fn deposit_v2_update() {
+    let v = load("crypto-v2.json");
+    let d = &v["revision_2027_01"]["deposit_v2"];
+    let ids = &v["ids"];
+    let wire: DepositKeyWire = serde_json::from_value(v["deposit"]["key"].clone()).unwrap();
+    let deposit_key = DepositKey::try_from(wire).unwrap();
+    let env_key = EnvironmentKey::from_bytes(
+        deposit_key.env_key_version,
+        key(&v["environment_key"]["key"]),
+    );
+    let loc = location(ids);
+    let users = user_keys(&v);
+    let sender_id = id(&d["sender_user_id"]);
+    let sender_pair = &users.iter().find(|(u, _)| *u == sender_id).unwrap().1;
+    let created_at = d["created_at"].as_i64().unwrap();
+    let u = &d["update"];
+    assert_eq!(u["created_at"].as_i64(), Some(created_at));
+    let wire: PendingUpdateWire = serde_json::from_value(u.clone()).unwrap();
+    let update = PendingUpdate::try_from(wire).unwrap();
+    assert_eq!(update.created_at, Some(created_at));
+    let info = oqalis_protocol::pending_update_info_v2(
+        &UpdateContext {
+            crypto_version: 2,
+            deposit_key_version: 1,
+            workspace_id: loc.workspace_id,
+            project_id: loc.project_id,
+            environment_id: loc.environment_id,
+            update_id: update.update_id,
+            sender_user_id: sender_id,
+            sender_key_version: 1,
+        },
+        created_at,
+    );
+    assert_eq!(info, d["info_utf8"].as_str().unwrap().as_bytes());
+    let plaintext = d["plaintext_utf8"].as_str().unwrap().as_bytes();
+    let public: PublicKey = deposit_key.public_key.as_slice().try_into().unwrap();
+    let (enc, ciphertext) = hpke::seal_fixed(
+        &public,
+        Some(sender_pair.secret()),
+        &info,
+        plaintext,
+        &b64(&d["ikm_e"]),
+    )
+    .unwrap();
+    assert_eq!(enc.as_slice(), update.enc.as_slice());
+    assert_eq!(ciphertext, update.ciphertext, "sealing is byte-identical");
+
+    let sender = UpdateSender {
+        user_id: sender_id,
+        key_version: 1,
+        public_key: sender_pair.public_key(),
+    };
+    let open = |at: i64, now: i64| {
+        let relabelled = PendingUpdate {
+            created_at: Some(at),
+            ..update.clone()
+        };
+        open_update_v2(&env_key, &deposit_key, &loc, &sender, &relabelled, now)
+            .map(|p| p.to_vec())
+            .map_err(|e| e.code())
+    };
+    let at = |name: &str| d[name].as_i64().unwrap();
+    assert_eq!(open(created_at, created_at), Ok(plaintext.to_vec()));
+    assert_eq!(open(created_at, at("fresh_until")), Ok(plaintext.to_vec()));
+    assert_eq!(open(created_at, at("earliest_now")), Ok(plaintext.to_vec()));
+    assert_eq!(open(created_at, at("expired_at")), Err("update_expired"));
+    assert_eq!(open(created_at, at("too_early_now")), Err("update_expired"));
+    // A relabelled time is not what was sealed, and a v2 update is not a v1 one.
+    assert_eq!(
+        open(at("relabelled_created_at"), created_at),
+        Err("reject_authentication")
+    );
+    // Opened as a v1 update: refused for carrying a time, and with the time
+    // stripped it is not what was sealed.
+    assert_eq!(
+        open_update(&env_key, &deposit_key, &loc, &sender, &update)
+            .unwrap_err()
+            .code(),
+        "reject_context"
+    );
+    let stripped = PendingUpdate {
+        created_at: None,
+        ..update.clone()
+    };
+    assert_eq!(
+        open_update(&env_key, &deposit_key, &loc, &sender, &stripped)
+            .unwrap_err()
+            .code(),
+        "reject_authentication"
+    );
+}
+
+#[test]
+fn vault_link_v3() {
+    let v = load("crypto-v2.json");
+    let l = &v["vault_link"];
+    let t = &v["revision_2027_01"]["vault_link_v3"];
+    let request = LinkRequest::from_bytes(key(&l["device_private_key"]));
+    let approver = crate::link::LinkApprover::from_bytes(key(&t["approver_private_key"]));
+    assert_eq!(approver.public_key(), &key(&t["approver_public_key"]));
+    let (user, link) = (id(&l["user_id"]), id(&l["link_id"]));
+    let nonce = b64(&l["approver_nonce"]);
+    let vault_version = i32::try_from(l["vault_version"].as_i64().unwrap()).unwrap();
+
+    // Both devices show the same code; it is neither the older code nor the
+    // one another approver key would give.
+    let code = approver.sas(link, request.public_key(), &nonce);
+    assert_eq!(code, t["code"].as_str().unwrap());
+    assert_eq!(code, request.sas_v3(link, &nonce, approver.public_key()));
+    assert_eq!(request.sas(link, &nonce), t["v1_code"].as_str().unwrap());
+    let wrong = key(&t["wrong_approver_public_key"]);
+    assert_eq!(
+        request.sas_v3(link, &nonce, &wrong),
+        t["code_with_another_approver_key"].as_str().unwrap()
+    );
+    assert_ne!(t["code"], t["code_with_another_approver_key"]);
+    assert_ne!(t["code"], t["v1_code"]);
+
+    let vault_key = VaultKey::from_bytes(key(&l["vault_key"]));
+    let (enc, sealed) = approver.seal_fixed(
+        &vault_key,
+        request.public_key(),
+        t["info_utf8"].as_str().unwrap().as_bytes(),
+        &b64(&t["ikm_e"]),
+    );
+    assert_eq!(enc.as_slice(), b64(&t["enc"]));
+    assert_eq!(sealed, b64(&t["sealed_key"]), "sealing is byte-identical");
+
+    let open = |approver_key: Option<&PublicKey>, enc: &[u8], sealed: &[u8]| {
+        request.open(user, link, vault_version, approver_key, enc, sealed)
+    };
+    assert_eq!(
+        open(Some(approver.public_key()), &enc, &sealed)
+            .unwrap()
+            .expose_bytes(),
+        vault_key.expose_bytes()
+    );
+    // Another sender key, no sender key, or the older unauthenticated seal
+    // presented as an authenticated one.
+    assert!(open(Some(&wrong), &enc, &sealed).is_err());
+    assert!(open(None, &enc, &sealed).is_err());
+    assert!(
+        open(
+            Some(approver.public_key()),
+            &b64(&l["enc"]),
+            &b64(&l["sealed_key"])
+        )
+        .is_err()
     );
 }

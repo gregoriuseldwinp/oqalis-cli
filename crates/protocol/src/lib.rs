@@ -18,19 +18,31 @@ mod b64;
 mod deposit;
 mod grant;
 mod link;
+mod roster;
 mod snapshot;
 mod vault;
 
 pub use b64::{decode_b64url, encode_b64url};
 pub use deposit::{
-    DEPOSIT_ALGORITHM, DepositKey, DepositKeyWire, MAX_UPDATE_PLAINTEXT_LEN, PendingUpdate,
-    PendingUpdateWire, UPDATE_ALGORITHM, UpdateContext, X25519_KEY_LEN, pending_update_info,
+    DEPOSIT_ALGORITHM, DepositEndorsement, DepositEndorsementWire, DepositKey, DepositKeyWire,
+    ENDORSEMENT_SEALED_LEN, EndorsementContext, MAX_APPLIED_UPDATES, MAX_UPDATE_PLAINTEXT_LEN,
+    PendingUpdate, PendingUpdateWire, UPDATE_ALGORITHM, UPDATE_CLOCK_SKEW_SECS, UPDATE_TTL_SECS,
+    UpdateContext, X25519_KEY_LEN, deposit_endorsement_info, pending_update_info,
+    pending_update_info_v2, update_is_fresh,
 };
 pub use grant::{
     EnvironmentKeyGrant, EnvironmentKeyGrantWire, GRANT_ALGORITHM, GRANT_SEALED_LEN,
-    USER_KEY_ALGORITHM, UserKey, UserKeyWire, grant_info, key_fingerprint,
+    KEY_BINDING_LABEL, SIGNING_ROTATION_LABEL, USER_KEY_ALGORITHM, UserKey, UserKeyWire,
+    grant_info, key_binding_message, key_fingerprint, signing_rotation_message,
 };
-pub use link::{LINK_NONCE_LEN, LINK_SEALED_LEN, link_commitment, link_info, link_sas};
+pub use link::{
+    LINK_APPROVER_KEY_LEN, LINK_NONCE_LEN, LINK_SEALED_LEN, link_commitment, link_info, link_sas,
+    link_sas_v3,
+};
+pub use roster::{
+    ROSTER_SIGNING_LABEL, Roster, RosterError, RosterMember, RosterRole, SIGNATURE_LEN,
+    SIGNING_KEY_LEN, Statement, StatementKind, signing_key_fingerprint, statement_hash,
+};
 pub use snapshot::{
     MAX_CIPHERTEXT_AND_TAG_LEN, MAX_PLAINTEXT_LEN, SNAPSHOT_ALGORITHM, SnapshotEnvelope,
     SnapshotEnvelopeWire, snapshot_aad,
@@ -41,7 +53,7 @@ pub use vault::{VAULT_ALGORITHM, VaultEnvelope, VaultEnvelopeWire};
 pub const CRYPTO_VERSION: u32 = 2;
 /// Allowlisted structured-document schema versions. Evolves independently of
 /// [`CRYPTO_VERSION`].
-pub const SUPPORTED_PAYLOAD_SCHEMA_VERSIONS: &[u32] = &[1];
+pub const SUPPORTED_PAYLOAD_SCHEMA_VERSIONS: &[u32] = &[1, 2];
 /// AES-GCM nonce length (96 bits).
 pub const NONCE_LEN: usize = 12;
 /// AES-GCM authentication tag length (128 bits).
