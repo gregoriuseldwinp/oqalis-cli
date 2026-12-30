@@ -390,19 +390,21 @@ pub fn enable(ctx: &Ctx, email: Option<String>, rotate: bool) -> Result<(), CliE
         linked.link.environment_id,
         &key,
     )?;
-    if endorsements.is_none() {
-        eprintln!(
-            "note: this token cannot list the members, so the deposit key goes out without \
-             endorsements; run this command once from a device signed in with `oqalis login`."
-        );
-    }
+    // Without the member list there is nobody to vouch to, and the server
+    // refuses a deposit key that nobody vouched for.
+    let Some(endorsements) = endorsements else {
+        return Err(CliError::msg(
+            "this token is limited to one project and cannot list the workspace's members, so the deposit key \
+             cannot be vouched for to them; run `oqalis updates enable` from a device signed in with `oqalis login`",
+        ));
+    };
     let session = sign_in(ctx, &email)?;
     match ctx.api.put_deposit_key(
         session.token(),
         linked.link.environment_id,
         existing.as_ref().map(|k| k.version),
         &DepositKeyWire::from(&key),
-        endorsements.as_deref(),
+        Some(&endorsements),
     ) {
         Ok(()) => {}
         Err(e) if e.code() == Some("deposit_endorsement_set_mismatch") => {
