@@ -1,16 +1,16 @@
 class Oqalis < Formula
   desc "End-to-end encrypted .env sync"
   homepage "https://oqalis.com"
-  version "0.1.2"
+  version "0.2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/gregoriuseldwinp/oqalis-cli/releases/download/v0.1.2/oqalis-v0.1.2-aarch64-apple-darwin.tar.gz"
-      sha256 "3c1777c7d0a2f001c1fc6b6f51dec5a244c868bc316f0561e3bcc52de90d5d73"
+      url "https://github.com/gregoriuseldwinp/oqalis-cli/releases/download/v0.2.0/oqalis-v0.2.0-aarch64-apple-darwin.tar.gz"
+      sha256 "b363106c40b3555d5a02f34e923d43ede310cdb543e8f940f794c3f812cdf78b"
     end
     on_intel do
-      url "https://github.com/gregoriuseldwinp/oqalis-cli/releases/download/v0.1.2/oqalis-v0.1.2-x86_64-apple-darwin.tar.gz"
-      sha256 "d7ab803b7158f42ea96b6bf2d5e525ce30e44bc5d791ef4bee2f59af37e5c650"
+      url "https://github.com/gregoriuseldwinp/oqalis-cli/releases/download/v0.2.0/oqalis-v0.2.0-x86_64-apple-darwin.tar.gz"
+      sha256 "9d74adb6e598e233f095293808fafd7fe5d0b18f4216062d4fdb8bbe02b58092"
     end
   end
 
@@ -18,12 +18,12 @@ class Oqalis < Formula
     depends_on "dbus"
 
     on_arm do
-      url "https://github.com/gregoriuseldwinp/oqalis-cli/releases/download/v0.1.2/oqalis-v0.1.2-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "1e94677ce7d812dcafb902d4adcfb2d2c3c2cd0ec6316e5ee1ee54a3926f8e43"
+      url "https://github.com/gregoriuseldwinp/oqalis-cli/releases/download/v0.2.0/oqalis-v0.2.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "39a9f6416bc48c95d49c8614c67b13fff995ffa38fab160fa0cc6c7e83df2ff7"
     end
     on_intel do
-      url "https://github.com/gregoriuseldwinp/oqalis-cli/releases/download/v0.1.2/oqalis-v0.1.2-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "5640aeba19038904277f5feb00b8de4b6745fb12bf6c02fa4005aecff6e6df86"
+      url "https://github.com/gregoriuseldwinp/oqalis-cli/releases/download/v0.2.0/oqalis-v0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "e0f44968f1677559a6df03cf81f03f5c15ee6b778c4a5877e62bdb6cd43c4a90"
     end
   end
 
