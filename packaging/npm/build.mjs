@@ -47,12 +47,19 @@ for (const t of TARGETS) {
     description: `The oqalis binary for ${t.os} ${t.cpu}. Install \`oqalis\` instead.`,
     license: main.license,
     homepage: main.homepage,
+    repository: main.repository,
     os: [t.os],
     cpu: [t.cpu],
     ...(t.libc ? { libc: [t.libc] } : {}),
     files: [`bin/${exe}`],
   };
   writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
+  writeFileSync(
+    join(dir, "README.md"),
+    `# ${name}\n\nThe prebuilt \`oqalis\` binary for ${t.os} ${t.cpu}. It is installed for you by the\n` +
+      "[`oqalis`](https://www.npmjs.com/package/oqalis) package; install that one:\n\n" +
+      "```sh\nnpm install -g oqalis\n```\n",
+  );
   // Exact versions: the launcher and the binary always come from one release.
   main.optionalDependencies[name] = version;
 }

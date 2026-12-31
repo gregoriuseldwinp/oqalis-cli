@@ -107,7 +107,7 @@ jobs:
           gh release download "$TAG" --dir dist --pattern 'oqalis-*.tar.gz'
           (cd dist && sha256sum oqalis-*.tar.gz > SHA256SUMS)
           packaging/homebrew/formula.sh "${TAG#v}" dist/SHA256SUMS > dist/oqalis.rb
-          gh release upload "$TAG" dist/SHA256SUMS dist/oqalis.rb
+          gh release upload "$TAG" dist/SHA256SUMS dist/oqalis.rb --clobber
       - name: Publish to npm (platform packages first)
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -116,6 +116,12 @@ jobs:
           node packaging/npm/build.mjs "${TAG#v}" dist npm-out
           npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
           for dir in npm-out/cli-* npm-out/oqalis; do
+            # A run repeated after a partial publish skips what is already out.
+            name=$(node -p "require('./$dir/package.json').name")
+            if npm view "$name@${TAG#v}" version >/dev/null 2>&1; then
+              echo "$name@${TAG#v} is already published"
+              continue
+            fi
             # With "./": a bare "a/b" is read by npm as a GitHub repository.
             npm publish "./$dir" --access public
           done

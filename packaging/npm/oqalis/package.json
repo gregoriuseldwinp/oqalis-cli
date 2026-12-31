@@ -4,11 +4,28 @@
   "description": "OQALIS command-line client: end-to-end encrypted .env sync.",
   "license": "UNLICENSED",
   "homepage": "https://oqalis.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gregoriuseldwinp/oqalis-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/gregoriuseldwinp/oqalis-cli/issues"
+  },
+  "keywords": [
+    "dotenv",
+    "env",
+    "secrets",
+    "encryption",
+    "end-to-end",
+    "cli",
+    "team"
+  ],
   "bin": {
     "oqalis": "bin/oqalis.js"
   },
   "files": [
-    "bin/oqalis.js"
+    "bin/oqalis.js",
+    "README.md"
   ],
   "engines": {
     "node": ">=18"
