@@ -5,6 +5,26 @@ end-to-end encrypted `.env` sync. The `oqalis` command decrypts them on this
 machine; the server only stores ciphertext. This page tells you how to work
 with it without ever handling a secret value yourself.
 
+## Start here
+
+Run `oqalis doctor`. It prints what is set up and one line starting with
+`next:` that says what to do and whether you may do it or the person must.
+
+- `oqalis` is not installed: install it (`npm install -g oqalis`,
+  `pip install oqalis`, or
+  `curl -fsSL https://raw.githubusercontent.com/gregoriuseldwinp/oqalis-cli/production/packaging/install.sh | sh`).
+- Nothing is set up: ask the person to run `oqalis init` in a terminal. It
+  signs them in, creates their vault (they must save the recovery key it
+  shows), links this directory, keeps `.env` out of git and stores it
+  encrypted. You cannot run it for them: it shows a key that only they may
+  see. It takes about two minutes, once.
+- Everything is set up: use `oqalis run -- <command>` from now on.
+
+If you have an `oqalis` MCP server, prefer its tools: `status` (call it
+first), `list_variables`, `history`, `guide`, and `run` when the person
+allowed commands. It never returns a value, and what you do through it is
+recorded in the workspace's audit log.
+
 ## Rules
 
 1. Run things with `oqalis run -- <command>`, for example
@@ -31,6 +51,7 @@ with it without ever handling a secret value yourself.
 | `oqalis status` | Whether the local file and the server differ |
 | `oqalis diff` | What differs, by name |
 | `oqalis history` | Past revisions |
+| `oqalis doctor` | What is set up and the next step |
 | `oqalis whoami` | Who is signed in, and whether the vault is unlocked |
 | `oqalis pull` | Write `.env` for a tool that needs the file |
 | `oqalis push` | Send the local `.env` as a new revision, after the person changed it |
@@ -42,15 +63,15 @@ Do not add `--force` on your own; say what the message says and ask.
 
 They need a terminal, a password, a recovery key, or a decision about whom to
 trust: `oqalis login`, `oqalis vault init`, `oqalis vault recover`,
-`oqalis vault link`, `oqalis vault approve`, `oqalis keys trust`,
+`oqalis init`, `oqalis vault link`, `oqalis vault approve`, `oqalis keys trust`,
 `oqalis keys deliver`, `oqalis roster sign`, `oqalis updates enable`.
 
 ## Setting up a project
 
-```sh
-oqalis link --project <name> --env <name> --create   # writes .oqalis.json; commit that file
-oqalis push                                          # first snapshot from the local .env
-```
+The person runs `oqalis init` once per project and per machine. It writes
+`.oqalis.json`; commit that file. On a teammate's machine the same command
+links the directory, and `oqalis pull` or `oqalis run` works after a
+teammate who holds the key ran `oqalis keys deliver`.
 
 Make sure `.env` is in `.gitignore`. `.oqalis.json` holds no secrets and is
 meant to be committed.

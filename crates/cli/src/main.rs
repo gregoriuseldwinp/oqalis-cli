@@ -151,12 +151,25 @@ enum Command {
         #[command(subcommand)]
         command: Option<KeysCommand>,
     },
+    /// Set up this project in one go: sign in, vault, link, .gitignore, first push.
+    Init,
+    /// What is set up here and the next step, and who has to take it.
+    Doctor,
     /// Instructions for AI coding assistants; `--write` adds them to AGENTS.md.
     Agent {
         /// Add or update the instructions in this project's AGENTS.md (and
         /// CLAUDE.md, .cursorrules and the like, where they exist).
         #[arg(long)]
         write: bool,
+    },
+    /// Serve AI coding assistants over the Model Context Protocol (stdio):
+    /// names and status, never a secret value. Running commands is off
+    /// unless you allow it here.
+    Mcp {
+        /// A command the assistant may run with the variables, exactly as
+        /// written (repeatable), e.g. --run "npm test". Nothing else runs.
+        #[arg(long = "run", value_name = "COMMAND")]
+        run: Vec<String>,
     },
     /// The signed membership: who belongs to the workspace and reaches what.
     Roster {
@@ -270,6 +283,9 @@ pub struct Ctx {
     pub config: Config,
     pub store: Box<dyn SecretStore>,
     pub env: EnvCredentials,
+    /// This process works for an AI assistant (the MCP server, or a command
+    /// it started): it shows no values and changes nothing.
+    pub for_assistant: bool,
 }
 
 impl Ctx {
@@ -298,26 +314,58 @@ impl Ctx {
     }
 }
 
+/// Everything a command works with: the API, the config as it is now, the
+/// keychain and the credentials from the environment.
+fn context(api_url: Option<&str>, for_assistant: bool) -> Result<Ctx, CliError> {
+    let config = Config::load()?;
+    let raw = api_url
+        .map(str::to_owned)
+        .or_else(|| config.api_url.clone())
+        .unwrap_or_else(|| DEFAULT_API_URL.to_owned());
+    let insecure_loopback = std::env::var("OQALIS_INSECURE_LOOPBACK").is_ok_and(|v| v == "true");
+    let base = parse_api_url(&raw, insecure_loopback)
+        .map_err(|e| CliError::msg(format!("API URL: {e}")))?;
+    Ok(Ctx {
+        api: Api::new(base, for_assistant)?,
+        config,
+        store: Box::new(Keychain),
+        env: EnvCredentials::from_env(),
+        for_assistant,
+    })
+}
+
 fn run(cli: Cli) -> Result<ExitCode, CliError> {
     // Needs neither a sign-in nor a config directory: an assistant may run it
     // anywhere to learn how to behave.
     if let Command::Agent { write } = cli.command {
         return commands::agent::agent(write).map(|()| ExitCode::SUCCESS);
     }
-    let config = Config::load()?;
-    let raw = cli
-        .api_url
-        .or_else(|| config.api_url.clone())
-        .unwrap_or_else(|| DEFAULT_API_URL.to_owned());
-    let insecure_loopback = std::env::var("OQALIS_INSECURE_LOOPBACK").is_ok_and(|v| v == "true");
-    let base = parse_api_url(&raw, insecure_loopback)
-        .map_err(|e| CliError::msg(format!("API URL: {e}")))?;
-    let mut ctx = Ctx {
-        api: Api::new(base)?,
-        config,
-        store: Box::new(Keychain),
-        env: EnvCredentials::from_env(),
-    };
+    // The MCP server, and the commands it starts for its read tools.
+    let for_assistant = matches!(cli.command, Command::Mcp { .. })
+        || std::env::var(commands::mcp::CLIENT_ENV).is_ok_and(|v| v == "mcp");
+    let api_url = cli.api_url.clone();
+    let context = move || context(api_url.as_deref(), for_assistant);
+    if let Command::Mcp { run } = &cli.command {
+        // Built again for every call: sign-in and link may change meanwhile.
+        return commands::mcp::serve(&context, run).map(|()| ExitCode::SUCCESS);
+    }
+    // A command started for an assistant only ever reads, and only what has
+    // no values in it. Anything else is the person's to run.
+    if for_assistant
+        && !matches!(
+            cli.command,
+            Command::Whoami
+                | Command::Status
+                | Command::Doctor
+                | Command::List { reveal: false, .. }
+                | Command::History { .. }
+        )
+    {
+        return Err(CliError::msg(
+            "this command is not available to an AI assistant; the person runs it themselves",
+        ));
+    }
+    let mut ctx = context()?;
 
     match cli.command {
         Command::Run {
@@ -371,7 +419,10 @@ fn run(cli: Cli) -> Result<ExitCode, CliError> {
             Some(KeysCommand::Export) => commands::keys::export(&ctx),
             Some(KeysCommand::Deliver { yes }) => commands::keys::deliver(&ctx, yes),
         },
+        Command::Init => commands::setup::init(&mut ctx),
+        Command::Doctor => commands::setup::doctor(&ctx),
         Command::Agent { write } => commands::agent::agent(write),
+        Command::Mcp { .. } => unreachable!("served above"),
         Command::Roster { command } => match command {
             None => commands::roster::status(&ctx),
             Some(RosterCommand::Sign { yes }) => commands::roster::sign(&ctx, yes),
@@ -411,10 +462,11 @@ mod tests {
     fn token_is_looked_up_per_api_and_required() {
         let base = parse_api_url("https://api.example.test", false).unwrap();
         let ctx = Ctx {
-            api: Api::new(base.clone()).unwrap(),
+            api: Api::new(base.clone(), false).unwrap(),
             config: Config::default(),
             store: Box::new(store::memory::MemoryStore::default()),
             env: EnvCredentials::default(),
+            for_assistant: false,
         };
         assert!(matches!(ctx.token(), Err(CliError::NotSignedIn)));
         assert!(matches!(ctx.workspace(), Err(CliError::NotSignedIn)));

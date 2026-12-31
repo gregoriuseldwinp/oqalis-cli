@@ -27,6 +27,8 @@ that carries `protocol/` (server, CLI, dashboard), in the same change.
 ## Usage
 
 ```sh
+oqalis init                       # one command for a new project: sign in, vault, link, .gitignore, first push
+oqalis doctor                     # what is set up here, the next step, and who has to take it
 oqalis login                      # approve a code in the dashboard (device flow)
 oqalis login --password           # or: email, password and the emailed code here
 oqalis vault init                 # first device: create your vault, save the recovery key
@@ -51,6 +53,7 @@ oqalis keys trust a@example.com   # accept a member after comparing their finger
 oqalis keys export > pins.json    # what this device trusts, for OQALIS_PINS in CI
 oqalis roster [sign]              # the signed membership; owners and admins sign changes
 oqalis agent [--write]            # instructions for AI coding assistants; --write adds them to AGENTS.md
+oqalis mcp [--run "npm test"]     # MCP server for AI assistants: names and status, never a value
 oqalis updates [enable]           # values set in the dashboard without reading any; merged by `pull`
 oqalis whoami
 oqalis logout [--forget-vault-key]
@@ -208,6 +211,36 @@ oqalis logout [--forget-vault-key]
   can start the app without a secret ever reaching it or the conversation.
   `oqalis agent` prints the full guide (`docs/agents.md`): which commands are
   safe, which need a person, and what each message means. It needs no sign-in.
+- **`oqalis init` is the short way in.** Run once in a project, in a terminal:
+  it signs you in, creates your vault if the account has none (one sign-in for
+  both), links the directory with the folder name as a suggestion, offers to
+  add the dotenv file to `.gitignore`, pushes it, and writes the instructions
+  for AI assistants. Steps that are done already are skipped. `oqalis doctor`
+  prints what is set up and one `next:` line that says what to do and whether
+  an assistant may do it or you must; it reads only this machine.
+- **MCP server for AI assistants.** `oqalis mcp` speaks the Model Context
+  Protocol on stdin and stdout. Add it to your assistant's configuration:
+
+  ```json
+  { "mcpServers": { "oqalis": { "command": "oqalis", "args": ["mcp"] } } }
+  ```
+
+  It offers `status`, `list_variables` (names and types, no values of either
+  type), `history` and `guide`. It has no tool that returns a value, changes a
+  snapshot, or answers a question meant for you: signing in, the vault,
+  confirming a teammate, signing the membership and delivering keys stay in
+  your terminal and the dashboard, whatever your role. Running commands is off
+  unless you list them: `oqalis mcp --run "npm test" --run "npm run dev"` lets
+  the assistant start exactly those, with the variables in their environment,
+  without a shell and without extra arguments. Their output comes back with
+  secret values masked where they appear as they are. A program that runs with
+  the variables can read them, so list commands whose code you trust; masking
+  does not stop a program written to get a value out. Every call is recorded on
+  the server first, with your account, the token and the address it came from
+  (workspace members who can read the audit log see it, labelled as an
+  assistant); a call that cannot be recorded is not carried out. The server
+  limits what goes through it; it cannot limit an assistant that has its own
+  terminal on your machine.
 - **CI and servers** have no keychain. Set `OQALIS_TOKEN` (an access token from the
   dashboard; "Pull only" is enough for `pull` and `run`) and `OQALIS_RECOVERY_KEY`
   as secrets of the CI system, commit `.oqalis.json`, and run `oqalis pull` or

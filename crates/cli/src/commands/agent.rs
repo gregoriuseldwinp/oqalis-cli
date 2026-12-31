@@ -11,12 +11,12 @@ use crate::link;
 /// The full guide, also published as `docs/agents.md`.
 const GUIDE: &str = include_str!("../../../../docs/agents.md");
 
-const BEGIN: &str = "<!-- oqalis:begin -->";
+pub(super) const BEGIN: &str = "<!-- oqalis:begin -->";
 const END: &str = "<!-- oqalis:end -->";
 
 /// The files assistants read. `AGENTS.md` is the shared one and is created
 /// when missing; the others are only updated when the project already has them.
-const SHARED: &str = "AGENTS.md";
+pub(super) const SHARED: &str = "AGENTS.md";
 const TOOL_SPECIFIC: &[&str] = &["CLAUDE.md", "GEMINI.md", ".cursorrules", ".windsurfrules"];
 
 /// The block for one project. `target` is "project/environment" when linked.

@@ -6,11 +6,12 @@ Install: `npm install -g oqalis`, `pip install oqalis`, `brew tap oqalis/tap htt
 
 Typical use:
 
-- `oqalis login`, then `oqalis vault init` on the first device (save the recovery key).
-- `oqalis link --project api --env production --create` in the project directory; commit `.oqalis.json`, keep `.env` in `.gitignore`.
+- `oqalis init` in the project directory, in a terminal (save the recovery key it shows); commit `.oqalis.json`, keep `.env` in `.gitignore`.
 - `oqalis push` to store the current `.env`; `oqalis pull` to get it on another machine.
 - `oqalis run -- <command>` to run a command with the variables and no `.env` file: the recommended way for scripts, CI and AI coding assistants, which then never see secret values.
+- `oqalis init` sets a project up in one command (sign in, vault, link, .gitignore, first push); `oqalis doctor` prints what is set up and the next step.
 - `oqalis agent` prints instructions for AI coding assistants; `oqalis agent --write` adds them to the project's `AGENTS.md`.
+- `oqalis mcp` is a Model Context Protocol server for AI assistants (`{"command": "oqalis", "args": ["mcp"]}`): variable names, status and history, never a value; commands run only if the person listed them with `--run`.
 
 The protocol uses AES-256-GCM, AES-KW, HPKE (X25519) and Ed25519. It has not had an independent cryptographic review yet.
 

@@ -15,13 +15,16 @@ Python code in it and nothing runs at install time. `pipx install oqalis` works 
 ## Quick start
 
 ```sh
-oqalis login                                  # approve a code in the dashboard
-oqalis vault init                             # first device: create your vault, save the recovery key
-oqalis link --project api --env production --create   # in your project directory
-oqalis push                                   # encrypt .env and push a snapshot
-oqalis pull                                   # on another machine: decrypt it into .env
-oqalis run -- npm start                       # or run a command with the values, no file written
+oqalis init                      # once per project: sign in, vault, link, .gitignore, first push
+oqalis run -- npm run dev        # start your app with the variables; no .env file needed
+oqalis push                      # after you change .env
+oqalis pull                      # on another machine, after `oqalis init` there
 ```
+
+`oqalis init` asks for your email and password, shows your recovery key once
+(save it: it is the only way back into your vault) and suggests the folder
+name as the project. No account yet? Create one at <https://app.oqalis.com>.
+`oqalis doctor` shows what is set up and the next step.
 
 On another device, unlock with `oqalis vault recover` (your recovery key) or
 `oqalis vault link` (approve from a device that is already unlocked).
@@ -30,6 +33,7 @@ On another device, unlock with `oqalis vault recover` (your recovery key) or
 
 | Command | What it does |
 |---|---|
+| `init`, `doctor` | Set a project up in one go; see what is set up and the next step |
 | `login`, `logout`, `whoami` | Sign this device in or out |
 | `vault init`, `recover`, `link`, `approve`, `status` | Your vault key on this device |
 | `link`, `push`, `pull`, `status`, `history`, `restore` | Sync a directory's `.env` with an environment |
@@ -39,6 +43,7 @@ On another device, unlock with `oqalis vault recover` (your recovery key) or
 | `roster`, `roster sign` | The signed list of who belongs to the workspace |
 | `updates`, `updates enable` | Values set in the dashboard without reading any |
 | `agent`, `agent --write` | Instructions for AI coding assistants |
+| `mcp` | MCP server for AI assistants: names and status, never a value |
 
 `oqalis --help` and `oqalis <command> --help` list every option.
 
@@ -57,6 +62,17 @@ an assistant (Claude Code, Cursor, Copilot and others) to run things with
 `oqalis run -- <command>` and to leave `.env` alone. The assistant can then
 start your app without a secret ever reaching it. `oqalis agent` prints the
 full guide.
+
+For assistants that speak the Model Context Protocol, add the server:
+
+```json
+{ "mcpServers": { "oqalis": { "command": "oqalis", "args": ["mcp"] } } }
+```
+
+It gives the assistant variable names, status and history, never a value, and
+nothing that changes your data. To let it start commands with the variables,
+list them yourself: `"args": ["mcp", "--run", "npm test"]`. Only those exact
+commands run, and every call is recorded in your workspace's audit log.
 
 ## CI
 

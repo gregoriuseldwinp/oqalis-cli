@@ -192,7 +192,7 @@ fn device_login(ctx: &Ctx) -> Result<IssuedToken, CliError> {
 }
 
 /// Saves a new token, revoking the one it replaces so old tokens do not pile up.
-fn store_token(ctx: &mut Ctx, issued: IssuedToken) -> Result<(), CliError> {
+pub(super) fn store_token(ctx: &mut Ctx, issued: IssuedToken) -> Result<(), CliError> {
     let key = token_key(ctx.api.base());
     if let (Some(old), Some(old_id)) = (ctx.store.get(&key)?, ctx.config.token_id)
         && old_id != issued.id

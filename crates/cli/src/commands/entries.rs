@@ -57,6 +57,16 @@ pub fn list(ctx: &Ctx, reveal: bool, only: Option<EntryType>) -> Result<(), CliE
         .max()
         .unwrap_or(0)
         .max(4);
+    // An assistant gets names and types. A value of type `variable` is not
+    // masked for a person, but who classifies entries is anyone who can
+    // write the snapshot, so for an assistant no value is shown at all.
+    if ctx.for_assistant {
+        println!("{:<width$}  type", "name");
+        for e in entries {
+            println!("{:<width$}  {}", e.name, e.entry_type.as_str());
+        }
+        return Ok(());
+    }
     println!("{:<width$}  {:<8}  value", "name", "type");
     for e in entries {
         let value = if reveal || e.entry_type == EntryType::Variable {

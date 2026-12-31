@@ -455,9 +455,25 @@ pub enum DevicePoll {
 }
 
 impl Api {
-    pub fn new(base: Url) -> Result<Self, ApiError> {
+    /// `for_assistant`: the requests come from the MCP server, on behalf of an
+    /// AI assistant. They say so, so that the server's records can tell them
+    /// apart from what the person did. A label for the record, not a limit:
+    /// what the assistant may do is decided in this client.
+    pub fn new(base: Url, for_assistant: bool) -> Result<Self, ApiError> {
+        let mut headers = reqwest::header::HeaderMap::new();
+        if for_assistant {
+            headers.insert(
+                "x-oqalis-client",
+                reqwest::header::HeaderValue::from_static("mcp"),
+            );
+        }
         let http = Client::builder()
-            .user_agent(concat!("oqalis-cli/", env!("CARGO_PKG_VERSION")))
+            .user_agent(if for_assistant {
+                concat!("oqalis-cli/", env!("CARGO_PKG_VERSION"), " (mcp)")
+            } else {
+                concat!("oqalis-cli/", env!("CARGO_PKG_VERSION"))
+            })
+            .default_headers(headers)
             .https_only(base.scheme() == "https")
             .tls_version_min(tls::Version::TLS_1_3)
             // A redirect could carry the bearer token elsewhere; refuse instead.
@@ -908,6 +924,23 @@ impl Api {
         Self::json::<KeyRequests>(self.request(Method::GET, &path, Some(token))).map(|r| r.requests)
     }
 
+    /// Records that an AI assistant asked for something through the MCP
+    /// server, before it is done. The server keeps it with the account, the
+    /// token and the address the request came from.
+    pub fn assistant_event(
+        &self,
+        token: &str,
+        environment_id: Uuid,
+        tool: &str,
+        detail: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let path = format!("/v1/environments/{environment_id}/assistant-events");
+        let req = self
+            .request(Method::POST, &path, Some(token))
+            .json(&serde_json::json!({ "tool": tool, "detail": detail }));
+        Self::send(req).map(drop)
+    }
+
     /// Members waiting for a deposit-key endorsement the caller can give.
     /// Empty from a core without endorsements.
     pub fn endorsement_requests(
@@ -1204,12 +1237,16 @@ mod tests {
 
     #[test]
     fn paths_join_under_a_base_prefix() {
-        let api = Api::new(parse_api_url("https://example.test/core/", false).unwrap()).unwrap();
+        let api = Api::new(
+            parse_api_url("https://example.test/core/", false).unwrap(),
+            false,
+        )
+        .unwrap();
         assert_eq!(
             api.url("/v1/me").as_str(),
             "https://example.test/core/v1/me"
         );
-        let api = Api::new(parse_api_url("https://example.test", false).unwrap()).unwrap();
+        let api = Api::new(parse_api_url("https://example.test", false).unwrap(), false).unwrap();
         assert_eq!(api.url("/v1/me").as_str(), "https://example.test/v1/me");
     }
 }

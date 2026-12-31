@@ -61,7 +61,22 @@ pub fn init(ctx: &mut Ctx, email: Option<String>) -> Result<(), CliError> {
     eprintln!("Creating a vault needs a fresh sign-in.");
     let session = sign_in(ctx, &email)?;
     let me = ctx.api.me(session.token())?.id;
-    if ctx.api.vault_envelope(session.token())?.is_some() {
+    create_with_session(ctx, session.token(), me)?;
+    drop(session);
+
+    if ctx.config.email.is_none() {
+        ctx.config.email = Some(email);
+        ctx.config.save()?;
+    }
+    eprintln!("Vault created. Clear your terminal scrollback now that the recovery key is saved.");
+    Ok(())
+}
+
+/// Creates the account's vault and first keys within an interactive session:
+/// shows the recovery key once, has it typed back, keeps the vault key on
+/// this device and uploads only what is wrapped.
+pub(super) fn create_with_session(ctx: &Ctx, session: &str, me: Uuid) -> Result<(), CliError> {
+    if ctx.api.vault_envelope(session)?.is_some() {
         return Err(CliError::msg(
             "this account already has a vault; on a new device run `oqalis vault recover` or `oqalis vault link`",
         ));
@@ -88,20 +103,12 @@ pub fn init(ctx: &mut Ctx, email: Option<String>) -> Result<(), CliError> {
     // Keep the key on this device first: if the keychain is unavailable we stop
     // before anything is uploaded.
     store_vault_key(ctx, me, &vault_key)?;
-    if let Err(e) = ctx.api.create_vault_envelope(session.token(), &envelope) {
+    if let Err(e) = ctx.api.create_vault_envelope(session, &envelope) {
         let _ = ctx.store.delete(&vault_key_key(ctx.api.base(), me));
         return Err(e.into());
     }
     // The key pair other members seal environment keys to.
-    create_user_key(ctx, session.token(), me, &vault_key)?;
-    drop(session);
-
-    if ctx.config.email.is_none() {
-        ctx.config.email = Some(email);
-        ctx.config.save()?;
-    }
-    eprintln!("Vault created. Clear your terminal scrollback now that the recovery key is saved.");
-    Ok(())
+    create_user_key(ctx, session, me, &vault_key)
 }
 
 fn confirm_saved(text: &str) -> Result<(), CliError> {
