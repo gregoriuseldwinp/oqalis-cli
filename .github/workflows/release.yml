@@ -116,7 +116,8 @@ jobs:
           node packaging/npm/build.mjs "${TAG#v}" dist npm-out
           npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
           for dir in npm-out/cli-* npm-out/oqalis; do
-            npm publish "$dir" --access public
+            # With "./": a bare "a/b" is read by npm as a GitHub repository.
+            npm publish "./$dir" --access public
           done
       - name: Publish the release
         env:
