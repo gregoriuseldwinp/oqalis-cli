@@ -107,7 +107,8 @@ jobs:
           gh release download "$TAG" --dir dist --pattern 'oqalis-*.tar.gz'
           (cd dist && sha256sum oqalis-*.tar.gz > SHA256SUMS)
           packaging/homebrew/formula.sh "${TAG#v}" dist/SHA256SUMS > dist/oqalis.rb
-          gh release upload "$TAG" dist/SHA256SUMS dist/oqalis.rb --clobber
+          cp packaging/install.sh dist/install.sh
+          gh release upload "$TAG" dist/SHA256SUMS dist/oqalis.rb dist/install.sh --clobber
       - name: Publish to npm (platform packages first)
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -125,7 +126,36 @@ jobs:
             # With "./": a bare "a/b" is read by npm as a GitHub repository.
             npm publish "./$dir" --access public
           done
+      - name: Publish to PyPI
+        env:
+          PYPI_TOKEN: ${{ secrets.PYPI_TOKEN }}
+        run: |
+          if [ -z "$PYPI_TOKEN" ]; then echo "PYPI_TOKEN is not set; skipping PyPI"; exit 0; fi
+          python3 packaging/pypi/build.py "${TAG#v}" dist wheels
+          # A run repeated after a partial upload skips what is already out.
+          TWINE_USERNAME=__token__ TWINE_PASSWORD="$PYPI_TOKEN" \
+            pipx run twine upload --non-interactive --skip-existing wheels/*.whl
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "$TAG" --draft=false
+      - name: Update the Homebrew formula in this repository
+        # This repository is its own tap: `brew tap oqalis/tap <its URL>` reads
+        # Formula/ on the default branch. Done last: the archives it points
+        # to are public only now.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --depth 1 origin production
+          git checkout -B production FETCH_HEAD
+          mkdir -p Formula
+          cp dist/oqalis.rb Formula/oqalis.rb
+          if git diff --quiet -- Formula/oqalis.rb && git ls-files --error-unmatch Formula/oqalis.rb >/dev/null 2>&1; then
+            echo "the formula is already current"
+            exit 0
+          fi
+          git add Formula/oqalis.rb
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Homebrew formula for ${TAG}"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:production

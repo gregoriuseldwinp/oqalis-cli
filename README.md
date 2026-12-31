@@ -221,27 +221,41 @@ oqalis logout [--forget-vault-key]
 
 ## Install
 
-Releases carry prebuilt binaries for macOS (arm64, x64), Linux (arm64, x64; glibc,
-needs `libdbus-1` for the Secret Service keychain) and Windows (x64).
+Releases carry prebuilt binaries for macOS (arm64, x64), Linux (arm64, x64; glibc
+2.34 or newer, needs `libdbus-1` for the Secret Service keychain) and Windows (x64).
+`oqalis` is one self-contained program, so it works for a project in any language;
+pick whichever installer you already have.
 
 ```sh
+# macOS and Linux, no other tool needed (checks the download against SHA256SUMS):
+curl -fsSL https://raw.githubusercontent.com/gregoriuseldwinp/oqalis-cli/production/packaging/install.sh | sh
+
 npm install -g oqalis             # launcher + the binary package for your platform, no install scripts
-brew install <tap>/oqalis         # formula `oqalis.rb` is attached to every release
+pip install oqalis                # or `pipx install oqalis`: a wheel that holds only the binary
+brew tap oqalis/tap https://github.com/gregoriuseldwinp/oqalis-cli && brew install oqalis
 cargo install --path crates/cli   # from source
 ```
+
+The install script puts the binary in `~/.local/bin` (`OQALIS_INSTALL_DIR` changes
+that; `OQALIS_VERSION=0.1.2` pins a version). Every release also carries the
+archives themselves with `SHA256SUMS`, for installing by hand or on Windows
+without npm or pip.
 
 ## Release
 
 1. Set `version` under `[workspace.package]` in `Cargo.toml`, run `cargo check` to
    refresh `Cargo.lock`, and merge.
 2. Push the tag `v<version>`. `.github/workflows/release.yml` builds every target,
-   attests each archive (build provenance), attaches the archives, `SHA256SUMS` and
-   `oqalis.rb` to a GitHub release, and publishes the npm packages if the
-   `NPM_TOKEN` secret is set (platform packages first, then `oqalis`).
-3. Copy `oqalis.rb` into the Homebrew tap's `Formula/`.
+   attests each archive (build provenance), attaches the archives, `SHA256SUMS`,
+   `oqalis.rb` and `install.sh` to a GitHub release, publishes the npm packages
+   if the `NPM_TOKEN` secret is set (platform packages first, then `oqalis`) and
+   the PyPI wheels if `PYPI_TOKEN` is set, publishes the release, and commits the
+   new `Formula/oqalis.rb` to `production` (this repository is its own Homebrew
+   tap).
+3. A run that failed part-way can be run again: it replaces the files it
+   uploaded and skips packages that are already published.
 
-Homebrew downloads the release archives, so that channel only works while the
-release assets are publicly downloadable.
+Every channel downloads or repackages the same release archives.
 
 ## Develop
 
