@@ -38,6 +38,7 @@ On another device, unlock with `oqalis vault recover` (your recovery key) or
 | `keys`, `keys trust`, `keys deliver`, `keys export` | Your identity, the teammates this device trusts, and handing keys to new members |
 | `roster`, `roster sign` | The signed list of who belongs to the workspace |
 | `updates`, `updates enable` | Values set in the dashboard without reading any |
+| `agent`, `agent --write` | Instructions for AI coding assistants |
 
 `oqalis --help` and `oqalis <command> --help` list every option.
 
@@ -48,6 +49,14 @@ their key pair. The server is not trusted with public keys: you confirm a
 teammate's identity fingerprint once (`oqalis keys` on both devices), and
 owners sign who belongs to the workspace (`oqalis roster sign`). When someone
 loses access, the next `push` creates a new key for everyone who still has it.
+
+## AI coding assistants
+
+`oqalis agent --write` adds a short block to your project's `AGENTS.md` telling
+an assistant (Claude Code, Cursor, Copilot and others) to run things with
+`oqalis run -- <command>` and to leave `.env` alone. The assistant can then
+start your app without a secret ever reaching it. `oqalis agent` prints the
+full guide.
 
 ## CI
 

@@ -151,6 +151,13 @@ enum Command {
         #[command(subcommand)]
         command: Option<KeysCommand>,
     },
+    /// Instructions for AI coding assistants; `--write` adds them to AGENTS.md.
+    Agent {
+        /// Add or update the instructions in this project's AGENTS.md (and
+        /// CLAUDE.md, .cursorrules and the like, where they exist).
+        #[arg(long)]
+        write: bool,
+    },
     /// The signed membership: who belongs to the workspace and reaches what.
     Roster {
         #[command(subcommand)]
@@ -292,6 +299,11 @@ impl Ctx {
 }
 
 fn run(cli: Cli) -> Result<ExitCode, CliError> {
+    // Needs neither a sign-in nor a config directory: an assistant may run it
+    // anywhere to learn how to behave.
+    if let Command::Agent { write } = cli.command {
+        return commands::agent::agent(write).map(|()| ExitCode::SUCCESS);
+    }
     let config = Config::load()?;
     let raw = cli
         .api_url
@@ -359,6 +371,7 @@ fn run(cli: Cli) -> Result<ExitCode, CliError> {
             Some(KeysCommand::Export) => commands::keys::export(&ctx),
             Some(KeysCommand::Deliver { yes }) => commands::keys::deliver(&ctx, yes),
         },
+        Command::Agent { write } => commands::agent::agent(write),
         Command::Roster { command } => match command {
             None => commands::roster::status(&ctx),
             Some(RosterCommand::Sign { yes }) => commands::roster::sign(&ctx, yes),

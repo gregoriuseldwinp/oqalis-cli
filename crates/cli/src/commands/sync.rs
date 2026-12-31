@@ -542,6 +542,10 @@ pub fn link_dir(
         link.environment
     );
     warn_if_not_gitignored(&dir, &file);
+    eprintln!(
+        "Using an AI coding assistant here? `oqalis agent --write` tells it to run things with \
+         `oqalis run` and to leave {file} alone."
+    );
     Ok(())
 }
 

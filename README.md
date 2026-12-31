@@ -50,6 +50,7 @@ oqalis keys deliver               # give environment keys you hold to members wh
 oqalis keys trust a@example.com   # accept a member after comparing their fingerprint
 oqalis keys export > pins.json    # what this device trusts, for OQALIS_PINS in CI
 oqalis roster [sign]              # the signed membership; owners and admins sign changes
+oqalis agent [--write]            # instructions for AI coding assistants; --write adds them to AGENTS.md
 oqalis updates [enable]           # values set in the dashboard without reading any; merged by `pull`
 oqalis whoami
 oqalis logout [--forget-vault-key]
@@ -200,6 +201,13 @@ oqalis logout [--forget-vault-key]
   could be offered again more than 30 days after it was merged, on a device
   that did not merge it. Environment names shown when signing the membership
   come from the server; the id next to them is what is signed.
+- **AI coding assistants.** `oqalis agent --write` adds a short block to the
+  project's `AGENTS.md` (and to `CLAUDE.md`, `.cursorrules` and the like where
+  they exist) telling an assistant to run things with `oqalis run -- <command>`
+  and never to read, print or commit the dotenv file. With `run`, an assistant
+  can start the app without a secret ever reaching it or the conversation.
+  `oqalis agent` prints the full guide (`docs/agents.md`): which commands are
+  safe, which need a person, and what each message means. It needs no sign-in.
 - **CI and servers** have no keychain. Set `OQALIS_TOKEN` (an access token from the
   dashboard; "Pull only" is enough for `pull` and `run`) and `OQALIS_RECOVERY_KEY`
   as secrets of the CI system, commit `.oqalis.json`, and run `oqalis pull` or

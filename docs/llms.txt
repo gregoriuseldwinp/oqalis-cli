@@ -1,0 +1,26 @@
+# OQALIS
+
+> OQALIS is end-to-end encrypted .env sync for developers and teams. Secrets are encrypted on the developer's machine; the server only stores ciphertext. The `oqalis` command-line client pushes and pulls `.env` files, shares them with teammates through keys the server cannot read, and runs commands with the variables in their environment without writing them to disk.
+
+Install: `npm install -g oqalis`, `pip install oqalis`, `brew tap oqalis/tap https://github.com/gregoriuseldwinp/oqalis-cli && brew install oqalis`, or `curl -fsSL https://raw.githubusercontent.com/gregoriuseldwinp/oqalis-cli/production/packaging/install.sh | sh`. It is one binary and works for projects in any language.
+
+Typical use:
+
+- `oqalis login`, then `oqalis vault init` on the first device (save the recovery key).
+- `oqalis link --project api --env production --create` in the project directory; commit `.oqalis.json`, keep `.env` in `.gitignore`.
+- `oqalis push` to store the current `.env`; `oqalis pull` to get it on another machine.
+- `oqalis run -- <command>` to run a command with the variables and no `.env` file: the recommended way for scripts, CI and AI coding assistants, which then never see secret values.
+- `oqalis agent` prints instructions for AI coding assistants; `oqalis agent --write` adds them to the project's `AGENTS.md`.
+
+The protocol uses AES-256-GCM, AES-KW, HPKE (X25519) and Ed25519. It has not had an independent cryptographic review yet.
+
+## Docs
+
+- [Command-line client, source and README](https://github.com/gregoriuseldwinp/oqalis-cli): every command, the trust model, CI use
+- [Guide for AI coding assistants](https://github.com/gregoriuseldwinp/oqalis-cli/blob/production/docs/agents.md): rules, safe commands, what each message means
+- [Protocol documents and test vectors](https://github.com/gregoriuseldwinp/oqalis-cli/tree/production/protocol): envelope, keys, signed membership, deposits
+
+## Optional
+
+- [npm package](https://www.npmjs.com/package/oqalis)
+- [Releases and checksums](https://github.com/gregoriuseldwinp/oqalis-cli/releases)
