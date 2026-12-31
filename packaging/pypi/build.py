@@ -37,21 +37,43 @@ def main():
         sys.exit("usage: build.py <version> <dist dir> <out dir>")
     version, dist, out = sys.argv[1:]
     here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, "README.md"), encoding="utf-8") as f:
+    # One README for every channel, and the licence text in every wheel.
+    with open(os.path.join(here, "..", "README.md"), encoding="utf-8") as f:
         readme = f.read()
+    with open(os.path.join(here, "..", "..", "LICENSE"), "rb") as f:
+        license_text = f.read()
     os.makedirs(out, exist_ok=True)
 
     metadata = (
         "Metadata-Version: 2.1\n"
         f"Name: {NAME}\n"
         f"Version: {version}\n"
-        "Summary: OQALIS command-line client: end-to-end encrypted .env sync.\n"
+        "Summary: End-to-end encrypted .env sync for you, your team and your AI coding assistant.\n"
         "Home-page: https://oqalis.com\n"
+        "Author: OQALIS\n"
+        "License: Apache-2.0\n"
+        "License-File: LICENSE\n"
+        "Project-URL: Homepage, https://oqalis.com\n"
         "Project-URL: Source, https://github.com/gregoriuseldwinp/oqalis-cli\n"
+        "Project-URL: Releases, https://github.com/gregoriuseldwinp/oqalis-cli/releases\n"
         "Project-URL: Issues, https://github.com/gregoriuseldwinp/oqalis-cli/issues\n"
-        "Keywords: dotenv,env,secrets,encryption,end-to-end,cli\n"
+        "Keywords: dotenv,env,environment-variables,secrets,secrets-management,secret-manager,env-sync,"
+        "encryption,end-to-end-encryption,e2ee,cli,devops,security,team,config,mcp,"
+        "model-context-protocol,ai,ai-agents,claude,cursor,vibe-coding\n"
+        "Classifier: Development Status :: 4 - Beta\n"
         "Classifier: Environment :: Console\n"
+        "Classifier: Intended Audience :: Developers\n"
+        "Classifier: Intended Audience :: System Administrators\n"
+        "Classifier: License :: OSI Approved :: Apache Software License\n"
+        "Classifier: Operating System :: MacOS\n"
+        "Classifier: Operating System :: Microsoft :: Windows\n"
+        "Classifier: Operating System :: POSIX :: Linux\n"
+        "Classifier: Programming Language :: Rust\n"
+        "Classifier: Topic :: Security\n"
         "Classifier: Topic :: Security :: Cryptography\n"
+        "Classifier: Topic :: Software Development :: Build Tools\n"
+        "Classifier: Topic :: System :: Systems Administration\n"
+        "Classifier: Topic :: Utilities\n"
         "Requires-Python: >=3.7\n"
         "Description-Content-Type: text/markdown\n"
         "\n" + readme
@@ -73,6 +95,7 @@ def main():
             # Files under <name>.data/scripts/ are installed into the environment's bin directory.
             (f"{NAME}-{version}.data/scripts/{exe}", binary, 0o755),
             (f"{info}/METADATA", metadata, 0o644),
+            (f"{info}/LICENSE", license_text, 0o644),
             (f"{info}/WHEEL", wheel, 0o644),
         ]
         record = "\n".join([record_line(p, d) for p, d, _ in files] + [f"{info}/RECORD,,"]) + "\n"

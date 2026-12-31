@@ -1,8 +1,8 @@
 {
   "name": "oqalis",
   "version": "0.0.0",
-  "description": "OQALIS command-line client: end-to-end encrypted .env sync.",
-  "license": "UNLICENSED",
+  "description": "End-to-end encrypted .env sync for you, your team and your AI coding assistant. Push, pull and run with secrets the server cannot read.",
+  "license": "Apache-2.0",
   "homepage": "https://oqalis.com",
   "repository": {
     "type": "git",
@@ -14,21 +14,38 @@
   "keywords": [
     "dotenv",
     "env",
+    "environment-variables",
     "secrets",
+    "secrets-management",
+    "secret-manager",
+    "env-sync",
     "encryption",
-    "end-to-end",
+    "end-to-end-encryption",
+    "e2ee",
     "cli",
-    "team"
+    "devops",
+    "security",
+    "team",
+    "config",
+    "mcp",
+    "model-context-protocol",
+    "ai",
+    "ai-agents",
+    "claude",
+    "cursor",
+    "vibe-coding"
   ],
   "bin": {
     "oqalis": "bin/oqalis.js"
   },
   "files": [
     "bin/oqalis.js",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=18"
   },
-  "optionalDependencies": {}
+  "optionalDependencies": {},
+  "author": "OQALIS (https://oqalis.com)"
 }

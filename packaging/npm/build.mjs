@@ -46,24 +46,32 @@ for (const t of TARGETS) {
     version,
     description: `The oqalis binary for ${t.os} ${t.cpu}. Install \`oqalis\` instead.`,
     license: main.license,
+    author: main.author,
     homepage: main.homepage,
     repository: main.repository,
+    bugs: main.bugs,
+    keywords: main.keywords,
     os: [t.os],
     cpu: [t.cpu],
     ...(t.libc ? { libc: [t.libc] } : {}),
-    files: [`bin/${exe}`],
+    files: [`bin/${exe}`, "README.md", "LICENSE"],
   };
   writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
   writeFileSync(
     join(dir, "README.md"),
     `# ${name}\n\nThe prebuilt \`oqalis\` binary for ${t.os} ${t.cpu}. It is installed for you by the\n` +
       "[`oqalis`](https://www.npmjs.com/package/oqalis) package; install that one:\n\n" +
-      "```sh\nnpm install -g oqalis\n```\n",
+      "```sh\nnpm install -g oqalis\n```\n\n" +
+      "Documentation: <https://www.npmjs.com/package/oqalis>. License: Apache-2.0.\n",
   );
+  cpSync(join(here, "../../LICENSE"), join(dir, "LICENSE"));
   // Exact versions: the launcher and the binary always come from one release.
   main.optionalDependencies[name] = version;
 }
 
 const mainDir = join(out, "oqalis");
 cpSync(join(here, "oqalis"), mainDir, { recursive: true });
+// One README for every channel, and the licence text in every package.
+cpSync(join(here, "../README.md"), join(mainDir, "README.md"));
+cpSync(join(here, "../../LICENSE"), join(mainDir, "LICENSE"));
 writeFileSync(join(mainDir, "package.json"), JSON.stringify(main, null, 2) + "\n");

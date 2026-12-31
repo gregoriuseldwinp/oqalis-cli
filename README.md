@@ -341,3 +341,9 @@ The tests check, against an independent Python implementation:
    write-only updates (`updates`, merged on `pull`), vault links, `workspaces`.
 7. Not started: rotating your own key pair or the recovery key from the CLI;
    passkey unlockers stay a dashboard feature.
+
+## License
+
+Apache-2.0, see `LICENSE`. This covers the command-line client and the
+protocol documents in this repository; the OQALIS server and dashboard are
+separate services.
